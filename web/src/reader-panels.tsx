@@ -54,83 +54,80 @@ export function PageThumbnail({ workId, page }: { workId: string; page: Page }) 
   let frame: HTMLSpanElement | undefined;
   const [source, setSource] = createSignal<string | undefined>(undefined);
   const [failed, setFailed] = createSignal(false);
-  createEffect(
-    () => [workId, page.ordinal, t],
-    () => {
-      const controller = new AbortController();
-      let objectURL: string | undefined;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let visible = false;
-      let attempts = 0;
-      let transient = true;
-      let busy = false;
-      let retryAt = 0;
-      async function load() {
-        if (!visible || busy || objectURL || attempts >= 20 || controller.signal.aborted) return;
-        if (Date.now() < retryAt) {
-          clearTimeout(timer);
+  onSettled(() => {
+    const controller = new AbortController();
+    let objectURL: string | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let visible = false;
+    let attempts = 0;
+    let transient = true;
+    let busy = false;
+    let retryAt = 0;
+    async function load() {
+      if (!visible || busy || objectURL || attempts >= 20 || controller.signal.aborted) return;
+      if (Date.now() < retryAt) {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          void load();
+        }, retryAt - Date.now());
+        return;
+      }
+      attempts++;
+      busy = true;
+      let delay = 2000;
+      try {
+        const response = await fetch(
+          `/api/works/${encoded(workId)}/pages/${page.ordinal}/thumbnail`,
+          { credentials: "same-origin", signal: controller.signal },
+        );
+        const after = response.headers.get("Retry-After");
+        if (after) {
+          const seconds = Number(after);
+          delay = Number.isFinite(seconds)
+            ? Math.max(0, seconds * 1000)
+            : Math.max(0, Date.parse(after) - Date.now());
+          if (!Number.isFinite(delay)) delay = 2000;
+        }
+        if (!response.ok) {
+          // Only a busy server is worth retrying; missing or unsupported pages stay failed.
+          transient = response.status === 503;
+          throw new Error(t("reader.thumbnailUnavailable"));
+        }
+        const blob = await response.blob();
+        if (controller.signal.aborted) return;
+        objectURL = URL.createObjectURL(blob);
+        const decoder = new Image();
+        decoder.src = objectURL;
+        await decoder.decode();
+        if (!controller.signal.aborted) setSource(objectURL);
+      } catch {
+        if (objectURL) {
+          URL.revokeObjectURL(objectURL);
+          objectURL = undefined;
+        }
+        retryAt = Date.now() + delay;
+        if (controller.signal.aborted) return;
+        if (transient && attempts < 20)
           timer = setTimeout(() => {
             void load();
-          }, retryAt - Date.now());
-          return;
-        }
-        attempts++;
-        busy = true;
-        let delay = 2000;
-        try {
-          const response = await fetch(
-            `/api/works/${encoded(workId)}/pages/${page.ordinal}/thumbnail`,
-            { credentials: "same-origin", signal: controller.signal },
-          );
-          const after = response.headers.get("Retry-After");
-          if (after) {
-            const seconds = Number(after);
-            delay = Number.isFinite(seconds)
-              ? Math.max(0, seconds * 1000)
-              : Math.max(0, Date.parse(after) - Date.now());
-            if (!Number.isFinite(delay)) delay = 2000;
-          }
-          if (!response.ok) {
-            // Only a busy server is worth retrying; missing or unsupported pages stay failed.
-            transient = response.status === 503;
-            throw new Error(t("reader.thumbnailUnavailable"));
-          }
-          const blob = await response.blob();
-          if (controller.signal.aborted) return;
-          objectURL = URL.createObjectURL(blob);
-          const decoder = new Image();
-          decoder.src = objectURL;
-          await decoder.decode();
-          if (!controller.signal.aborted) setSource(objectURL);
-        } catch {
-          if (objectURL) {
-            URL.revokeObjectURL(objectURL);
-            objectURL = undefined;
-          }
-          retryAt = Date.now() + delay;
-          if (controller.signal.aborted) return;
-          if (transient && attempts < 20)
-            timer = setTimeout(() => {
-              void load();
-            }, delay);
-          else setFailed(true);
-        } finally {
-          busy = false;
-        }
+          }, delay);
+        else setFailed(true);
+      } finally {
+        busy = false;
       }
-      const observer = new IntersectionObserver(([entry]) => {
-        visible = entry?.isIntersecting ?? false;
-        if (visible) void load();
-      });
-      if (frame) observer.observe(frame);
-      return () => {
-        controller.abort();
-        observer.disconnect();
-        clearTimeout(timer);
-        if (objectURL) URL.revokeObjectURL(objectURL);
-      };
-    },
-  );
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      visible = entry?.isIntersecting ?? false;
+      if (visible) void load();
+    });
+    if (frame) observer.observe(frame);
+    return () => {
+      controller.abort();
+      observer.disconnect();
+      clearTimeout(timer);
+      if (objectURL) URL.revokeObjectURL(objectURL);
+    };
+  });
   return (
     <span
       ref={(el) => {
@@ -167,9 +164,9 @@ export function PageIndicator(props: {
   const { t } = useTranslation();
   let input: HTMLInputElement | undefined;
   createEffect(
-    () => [props.editing],
-    () => {
-      if (props.editing) {
+    () => props.editing,
+    (editing) => {
+      if (editing) {
         input?.focus();
         input?.select();
       }

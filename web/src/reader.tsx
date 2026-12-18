@@ -145,12 +145,7 @@ function PageImage(props: PageImageProps) {
   const [error, setError] = createSignal<unknown>(null),
     [retry, setRetry] = createSignal(0);
   const loadKey = createMemo(() => `${pageKey(props.workId, props.page, props.width)}/${retry()}`);
-  createEffect(
-    () => [loadKey()],
-    () => {
-      setError(null);
-    },
-  );
+
   const pngKey = createMemo(() => pageKey(props.workId, props.page, props.width, true)),
     originalKey = createMemo(() => pageKey(props.workId, props.page, props.width));
   const png = createMemo(() => pageCache.get(pngKey())),
@@ -173,32 +168,28 @@ function PageImage(props: PageImageProps) {
     },
   );
   const loading = createMemo(() => image()?.key !== loadKey());
-  const notifyLoaded = () => props.onLoaded?.();
   createEffect(
-    () => [loading(), loadKey()],
-    () => {
-      if (!loading()) notifyLoaded();
+    () => (loading() ? null : loadKey()),
+    (key) => {
+      if (key) props.onLoaded?.();
     },
   );
   const displayedKey = createMemo(() => image()?.cacheKey);
   createEffect(displayedKey, (key) => (key ? pageCache.retain(key) : undefined));
-  const loadPage = (signal: AbortSignal) =>
-    decodedPage(props.workId, props.page, props.width, signal);
-  const showPage = (value: CachedPage, cacheKey: string) =>
-    setDisplay({ image: value, page: props.page, key: loadKey(), cacheKey });
   createEffect(
-    () => [loadKey()],
-    () => {
+    () => ({ key: loadKey(), workId: props.workId, page: props.page, width: props.width }),
+    ({ key, workId, page, width }) => {
+      setError(null);
       const controller = new AbortController();
       let release: (() => void) | undefined;
-      void loadPage(controller.signal)
+      void decodedPage(workId, page, width, controller.signal)
         .then((result) => {
           if (controller.signal.aborted) {
             result.release();
             return;
           }
           release = result.release;
-          showPage(result.image, result.key);
+          setDisplay({ image: result.image, page, key, cacheKey: result.key });
         })
         .catch((error: unknown) => {
           if (!controller.signal.aborted) setError(error);
@@ -332,9 +323,9 @@ function WorkReader(props: { workId: string }) {
     });
   };
   createEffect(
-    () => [preferenceJSON(), preferenceAction.isPending],
-    () => {
-      if (preferenceJSON() === lastSavedPreferences || preferenceAction.isPending) return;
+    () => [preferenceJSON(), preferenceAction.isPending] as const,
+    ([json, pending]) => {
+      if (json === lastSavedPreferences || pending) return;
       const timer = setTimeout(() => savePreferences(), 500);
       return () => clearTimeout(timer);
     },
@@ -344,12 +335,9 @@ function WorkReader(props: { workId: string }) {
     document.addEventListener("visibilitychange", changed);
     return () => document.removeEventListener("visibilitychange", changed);
   });
-  createEffect(
-    () => [workId],
-    () => {
-      saveAutoNext(false);
-    },
-  );
+  onSettled(() => {
+    saveAutoNext(false);
+  });
   const [chrome, setChrome] = createSignal(true),
     [metadata, setMetadata] = createSignal(false),
     [dimensions, setDimensions] = createSignal<Record<number, Dimensions>>({}),
@@ -375,32 +363,28 @@ function WorkReader(props: { workId: string }) {
     Math.max(0, Math.min(index(), Math.max(0, pages().length - 1))),
   );
   const shown = createMemo(() => visiblePages(pages(), pageIndex(), layout()));
-  const readinessKey = createMemo(() => JSON.stringify([workId, pageIndex(), resize()]));
   createEffect(
-    () => [readinessKey()],
+    () => [pageIndex(), resize()],
     () => {
       setLoaded({});
     },
   );
   createEffect(
-    () => [workId, pageIndex(), pages().length, urlPage(), navigate],
-    () => {
-      if (!pages().length) return;
-      positions.set(workId, pageIndex());
+    () => [pageIndex(), pages().length, urlPage()] as const,
+    ([index, count, requested]) => {
+      if (!count) return;
+      positions.set(workId, index);
       trimOldest(positions, 64);
-      if (urlPage() !== pageIndex() + 1)
+      if (requested !== index + 1)
         void navigate({
-          search: (old) => ({ ...old, page: pageIndex() + 1 }),
+          search: (old) => ({ ...old, page: index + 1 }),
           replace: true,
         });
     },
   );
-  createEffect(
-    () => [workId, pageIndex()],
-    () => {
-      lastNavigation = { time: performance.now(), index: pageIndex() };
-    },
-  );
+  createEffect(pageIndex, (index) => {
+    lastNavigation = { time: performance.now(), index };
+  });
   const dimensionsLoaded = (ordinal: number, width: number, height: number) =>
     setDimensions((old) =>
       old[ordinal]?.width === width && old[ordinal]?.height === height
@@ -537,54 +521,28 @@ function WorkReader(props: { workId: string }) {
       saveAutoNext(false);
     }
   };
-  const countdownKey = createMemo(() => `${workId}:${pageIndex()}:${autoSeconds()}`);
   createEffect(
-    () => [countdownKey()],
-    () => {
-      resetCountdown();
+    () => [pageIndex(), autoSeconds()] as const,
+    ([, seconds]) => {
+      setRemaining(seconds);
     },
   );
   createEffect(
-    () => [
-      auto(),
-      hidden(),
-      overlay(),
-      metadata(),
-      editingPage(),
-      result.isPending,
-      neighbors.isPending,
-    ],
-    () => {
-      if (
-        !auto() ||
-        hidden() ||
-        overlay() ||
-        metadata() ||
-        editingPage() ||
-        result.isPending ||
-        neighbors.isPending
-      )
-        return;
+    () =>
+      auto() &&
+      !hidden() &&
+      !overlay() &&
+      !metadata() &&
+      !editingPage() &&
+      !result.isPending &&
+      !neighbors.isPending,
+    (enabled) => {
+      if (!enabled) return;
       const timer = setInterval(() => autoAdvance(), 1000);
       return () => clearInterval(timer);
     },
   );
   createEffect(
-    () => [workId],
-    () => () => pageCache.clearWork(workId),
-  );
-  createEffect(
-    () => [
-      workId,
-      pageIndex(),
-      mode(),
-      layout(),
-      shown(),
-      pages(),
-      resize(),
-      loaded(),
-      preloadCount(),
-    ],
     () => {
       const visible = mode() === "scroll" ? [pageIndex()] : shown();
       if (
@@ -594,7 +552,6 @@ function WorkReader(props: { workId: string }) {
         })
       )
         return;
-      const controller = new AbortController();
       const end = visible.at(-1) ?? pageIndex();
       const ahead = pages().slice(
         end + 1,
@@ -602,11 +559,17 @@ function WorkReader(props: { workId: string }) {
       );
       const previous = pages()[pageIndex() - 1];
       if (previous && preloadCount() > 0) ahead.push(previous);
+      return { ahead, width: resize() };
+    },
+    (plan) => {
+      if (!plan) return;
+      const { ahead, width } = plan;
+      const controller = new AbortController();
       async function preload() {
         for (const page of ahead) {
           if (controller.signal.aborted) return;
           try {
-            const result = await decodedPage(workId, page, resize(), controller.signal);
+            const result = await decodedPage(workId, page, width, controller.signal);
             result.release();
           } catch {
             // Visible pages expose failures through their retry UI.
@@ -617,12 +580,13 @@ function WorkReader(props: { workId: string }) {
       return () => controller.abort();
     },
   );
-  const prefetchPage = () => pages()[pageIndex()]?.ordinal;
   createEffect(
-    () => [workId, pageIndex(), mode(), layout(), shown().length, pages().length],
-    () => {
-      const ordinal = prefetchPage();
-      if (!pages().length || ordinal === undefined) return;
+    () => ({
+      ordinal: pages()[pageIndex()]?.ordinal,
+      visible: mode() === "scroll" ? 1 : shown().length,
+    }),
+    ({ ordinal, visible }) => {
+      if (ordinal === undefined) return;
       const controller = new AbortController();
       const timer = setTimeout(
         () =>
@@ -632,9 +596,9 @@ function WorkReader(props: { workId: string }) {
             body: {
               reader_id: readerId,
               page: ordinal,
-              direction: direction,
-              velocity: velocity,
-              visible: mode() === "scroll" ? 1 : shown().length,
+              direction,
+              velocity,
+              visible,
               byte_budget: 16 * 1024 * 1024,
               pressure:
                 "connection" in navigator &&
@@ -654,14 +618,12 @@ function WorkReader(props: { workId: string }) {
       };
     },
   );
-  createEffect(
-    () => [workId],
-    () => () => {
-      api(`/works/${encoded(workId)}/prefetch?reader_id=${encoded(readerId)}`, {
-        method: "DELETE",
-      }).catch(() => {});
-    },
-  );
+  onSettled(() => () => {
+    pageCache.clearWork(workId);
+    api(`/works/${encoded(workId)}/prefetch?reader_id=${encoded(readerId)}`, {
+      method: "DELETE",
+    }).catch(() => {});
+  });
   onSettled(() => {
     // Covers both the Fullscreen API and browser-level fullscreen such as F11.
     const media = window.matchMedia("(display-mode: fullscreen)");

@@ -1,5 +1,12 @@
 import type { JSX } from "@solidjs/web";
-import { createSignal, createEffect, createMemo, createContext, useContext } from "solid-js";
+import {
+  onSettled,
+  createSignal,
+  createEffect,
+  createMemo,
+  createContext,
+  useContext,
+} from "solid-js";
 import i18n, { applyLanguage, isErrorCode } from "./i18n.ts";
 import { useTranslation } from "./i18n.ts";
 
@@ -201,22 +208,19 @@ export function useAuth() {
 export function Auth(props: { children: JSX.Element }) {
   const { t } = useTranslation();
   const client = useQueryClient();
-  createEffect(
-    () => [client],
-    () => {
-      authClients.add(client);
-      return () => {
-        authClients.delete(client);
-      };
-    },
-  );
+  onSettled(() => {
+    authClients.add(client);
+    return () => {
+      authClients.delete(client);
+    };
+  });
   const me = useAPI<User | null>(["me"], "/auth/me", { retry: false, staleTime: 60_000 });
   createEffect(
-    () => [me.data],
-    () => {
-      if (me.data) {
-        setCsrf(me.data.csrf || "");
-        applyLanguage(me.data.preferences?.language);
+    () => me.data,
+    (user) => {
+      if (user) {
+        setCsrf(user.csrf || "");
+        applyLanguage(user.preferences?.language);
       }
     },
   );

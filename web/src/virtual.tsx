@@ -71,22 +71,13 @@ export function VirtualLibraryRows(props: {
   const rows = virtual.rows;
   const lastRowIndex = () => rows().at(-1)?.index;
   createEffect(
-    () => [
-      lastRowIndex(),
-      props.items.length,
-      props.columns,
-      props.hasNextPage,
-      props.isFetching,
-      props.error,
-    ],
-    () => {
-      if (
-        (lastRowIndex() ?? -Infinity) >= Math.ceil(props.items.length / props.columns) - 2 &&
-        props.hasNextPage &&
-        !props.isFetching &&
-        !props.error
-      )
-        void props.fetchNextPage();
+    () =>
+      (lastRowIndex() ?? -Infinity) >= Math.ceil(props.items.length / props.columns) - 2 &&
+      props.hasNextPage &&
+      !props.isFetching &&
+      !props.error,
+    (shouldLoad) => {
+      if (shouldLoad) void props.fetchNextPage();
     },
   );
   return (
@@ -145,12 +136,12 @@ export function VirtualContinuousPages(props: {
     scrollToCurrentIndex();
   });
   createEffect(
-    () => [props.index],
-    () => {
-      if (lastReported !== props.index) {
+    () => props.index,
+    (index) => {
+      if (lastReported !== index) {
         programmatic = true;
-        scrollToCurrentIndex();
-        lastReported = props.index;
+        virtual.scrollToIndex(index);
+        lastReported = index;
         requestAnimationFrame(() => {
           programmatic = false;
         });
@@ -232,9 +223,9 @@ export function VirtualPageOverview(props: {
     () => 260,
   );
   createEffect(
-    () => [columns(), props.index, virtual],
-    () => {
-      virtual.scrollToIndex(Math.floor(props.index / columns()), true);
+    () => Math.floor(props.index / columns()),
+    (row) => {
+      virtual.scrollToIndex(row, true);
     },
   );
   return (

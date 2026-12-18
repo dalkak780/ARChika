@@ -150,12 +150,12 @@ export default function Library() {
       search: (previous) => ({ ...previous, ...patch, page: patch.page ?? 1 }),
     });
   createEffect(
-    () => [navigate, roots.data, search()],
-    () => {
-      const onlyRoot = roots.data?.length === 1 ? roots.data[0] : undefined;
-      if (search().browse === "folders" && !search().root && onlyRoot) {
+    () => [roots.data, search()] as const,
+    ([available, filters]) => {
+      const onlyRoot = available?.length === 1 ? available[0] : undefined;
+      if (filters.browse === "folders" && !filters.root && onlyRoot) {
         void navigate({
-          search: { ...search(), root: onlyRoot.id, folder: "", page: 1 },
+          search: { ...filters, root: onlyRoot.id, folder: "", page: 1 },
           replace: true,
         });
       }
@@ -466,9 +466,9 @@ function PagedLibrary({
   const key = JSON.stringify(search),
     result = useAPI<WorksPage>(["works", search], workPath(search, search.page));
   createEffect(
-    () => [key, result.isPending],
-    () => {
-      if (result.isPending) return;
+    () => result.isPending,
+    (pending) => {
+      if (pending) return;
       window.scrollTo(0, scrollPositions.get(key) || 0);
       const save = () => {
         scrollPositions.set(key, window.scrollY);
@@ -583,35 +583,32 @@ function InfiniteLibrary({ search }: { search: LibrarySearch }) {
     setRefreshCount((count) => count + 1);
   }
   createEffect(
-    () => [result.error],
-    () => {
-      if (result.error instanceof APIError && result.error.code === "cursor_stale") refresh();
+    () => result.error,
+    (error) => {
+      if (error instanceof APIError && error.code === "cursor_stale") refresh();
     },
   );
+  createEffect(refreshCount, (count) => {
+    if (count)
+      void client.resetQueries({
+        queryKey: ["works-infinite", search],
+        exact: true,
+      });
+  });
   createEffect(
-    () => [client, key, refreshCount()],
-    () => {
-      if (refreshCount())
-        void client.resetQueries({
-          queryKey: ["works-infinite", JSON.parse(key)],
-          exact: true,
-        });
-    },
-  );
-  createEffect(
-    () => [startPage(), columns(), key, search.limit],
-    () => {
-      if (!restored && startPage() && container.current) {
+    () => [startPage(), columns()] as const,
+    ([first, cols]) => {
+      if (!restored && first && container.current) {
         const capacity = Math.max(1, Math.floor(container.current.clientWidth / 180));
         const actualColumns = capacity >= 5 ? 5 : capacity >= 4 ? 4 : capacity >= 2 ? 2 : 1;
-        if (columns() !== actualColumns) {
+        if (cols !== actualColumns) {
           setColumns(actualColumns);
           return;
         }
         const resume = infiniteResume.get(key);
         if (resume)
           container.current.scrollTop =
-            (resume.page - startPage()) * Math.ceil(search.limit / columns()) * 312 + resume.offset;
+            (resume.page - first) * Math.ceil(search.limit / cols) * 312 + resume.offset;
         restored = true;
       }
     },
@@ -627,13 +624,13 @@ function InfiniteLibrary({ search }: { search: LibrarySearch }) {
     trimOldest(infiniteResume, 64);
   }
   createEffect(
-    () => [startPage(), columns(), search.limit],
-    () => {
-      if (previousStart && startPage() && previousStart !== startPage() && container.current) {
+    () => [startPage(), columns()] as const,
+    ([first, cols]) => {
+      if (previousStart && first && previousStart !== first && container.current) {
         container.current.scrollTop +=
-          (previousStart - startPage()) * Math.ceil(search.limit / columns()) * 312;
+          (previousStart - first) * Math.ceil(search.limit / cols) * 312;
       }
-      previousStart = startPage();
+      previousStart = first;
     },
   );
   onSettled(() => {
