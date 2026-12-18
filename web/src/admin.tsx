@@ -1,8 +1,10 @@
+import type { JSX } from "@solidjs/web";
+import { createSignal, createMemo } from "solid-js";
 import type { TFunction } from "i18next";
 import i18n, { statusLabel, isErrorCode, serverText } from "./i18n.ts";
-import { Trans, useTranslation } from "react-i18next";
+import { useTranslation } from "./i18n.ts";
 import { en } from "./locales/en.ts";
-import type { FormEvent, ReactNode } from "react";
+
 import type {
   Root,
   ConfigPreview,
@@ -17,8 +19,8 @@ import type {
   AuditRecord,
   OfflineActionResult,
 } from "./types.ts";
-import React, { useState } from "react";
-import { Link, getRouteApi, useNavigate } from "@tanstack/react-router";
+
+import { Link, getRouteApi, useNavigate } from "@tanstack/solid-router";
 import { useAuth, useAPI, useAction, encoded, ErrorNotice, Pending } from "./api.tsx";
 const route = getRouteApi("/admin");
 function providerName(provider: Provider, t: TFunction) {
@@ -129,13 +131,7 @@ const list = (value: FormDataEntryValue | null) =>
 const json = (value: FormDataEntryValue | null, fallback: unknown = {}): unknown =>
   formText(value).trim() ? JSON.parse(formText(value)) : fallback;
 const text = (data: FormData, key: string) => formText(data.get(key));
-function JSONField({
-  name,
-  label,
-  value = {},
-  required = false,
-  rows = 5,
-}: {
+function JSONField(props: {
   name: string;
   label: string;
   value?: unknown;
@@ -144,32 +140,29 @@ function JSONField({
 }) {
   return (
     <label>
-      {label}
+      {props.label}
       <textarea
-        name={name}
-        rows={rows}
-        defaultValue={typeof value === "string" ? value : JSON.stringify(value, null, 2)}
-        spellCheck="false"
-        required={required}
+        name={props.name}
+        rows={props.rows ?? 5}
+        value={
+          typeof props.value === "string" ? props.value : JSON.stringify(props.value ?? {}, null, 2)
+        }
+        spellcheck="false"
+        required={props.required ?? false}
       />
     </label>
   );
 }
-function Check({
-  name,
-  children,
-  checked = false,
-  value,
-}: {
-  name: string;
-  children: ReactNode;
-  checked?: boolean;
-  value?: string;
-}) {
+function Check(props: { name: string; children: JSX.Element; checked?: boolean; value?: string }) {
   return (
-    <label className="check">
-      <input type="checkbox" name={name} defaultChecked={checked} value={value} />
-      {children}
+    <label class="check">
+      <input
+        type="checkbox"
+        name={props.name}
+        checked={props.checked ?? false}
+        value={props.value}
+      />
+      {props.children}
     </label>
   );
 }
@@ -211,63 +204,54 @@ function localizedResult(value: unknown, language: string, t: TFunction, field =
   }
   return value;
 }
-export function Result({
-  value,
-  job = false,
-  raw = false,
-}: {
-  value: unknown;
-  job?: boolean;
-  raw?: boolean;
-}) {
-  const { t, i18n } = useTranslation();
-  if (value && typeof value === "object") {
-    let message = "";
-    if (job && "count" in value && typeof value.count === "number")
-      message = t("admin.jobCount", { count: value.count });
-    else if (job && "id" in value && typeof value.id === "string") message = t("admin.jobQueued");
-    else if ("ok" in value && value.ok === true && Object.keys(value).length === 1)
-      message = t("admin.saved");
-    if (message)
-      return (
-        <p className="notice" role="status">
-          {message}
-        </p>
-      );
-  }
-  return value ? (
-    <pre className="result" role="status">
-      {JSON.stringify(raw ? value : localizedResult(value, i18n.language, t), null, 2)}
-    </pre>
-  ) : null;
+export function Result(props: { value: unknown; job?: boolean; raw?: boolean }) {
+  const view = () => {
+    const { value, job = false, raw = false } = props;
+    const { t, i18n } = useTranslation();
+    if (value && typeof value === "object") {
+      let message = "";
+      if (job && "count" in value && typeof value.count === "number")
+        message = t("admin.jobCount", { count: value.count });
+      else if (job && "id" in value && typeof value.id === "string") message = t("admin.jobQueued");
+      else if ("ok" in value && value.ok === true && Object.keys(value).length === 1)
+        message = t("admin.saved");
+      if (message)
+        return (
+          <p class="notice" role="status">
+            {message}
+          </p>
+        );
+    }
+    return value ? (
+      <pre class="result" role="status">
+        {JSON.stringify(raw ? value : localizedResult(value, i18n.language, t), null, 2)}
+      </pre>
+    ) : null;
+  };
+  return <>{view()}</>;
 }
-function ConfirmButton({
-  children,
-  message,
-  onConfirm,
-  disabled,
-}: {
-  children: ReactNode;
+function ConfirmButton(props: {
+  children: JSX.Element;
   message: string;
   onConfirm: () => void;
   disabled: boolean;
 }) {
   return (
     <button
-      className="danger"
-      disabled={disabled}
+      class="danger"
+      disabled={props.disabled}
       onClick={() => {
-        if (window.confirm(message)) onConfirm();
+        if (window.confirm(props.message)) props.onConfirm();
       }}
     >
-      {children}
+      {props.children}
     </button>
   );
 }
 export default function Admin() {
   const { t } = useTranslation();
   const { user } = useAuth(),
-    { tab } = route.useSearch();
+    tab = route.useSearch({ select: (s) => s.tab });
   if (!user.admin)
     return (
       <main id="main">
@@ -276,42 +260,41 @@ export default function Admin() {
       </main>
     );
   return (
-    <main id="main" className="admin">
-      <div className="page-heading">
+    <main id="main" class="admin">
+      <div class="page-heading">
         <div>
-          <div className="eyebrow">{t("admin.systemCatalog")}</div>
+          <div class="eyebrow">{t("admin.systemCatalog")}</div>
           <h1>{t("nav.administration")}</h1>
         </div>
-        <span className="badge">{t("admin.administrator")}</span>
+        <span class="badge">{t("admin.administrator")}</span>
       </div>
-      <nav className="tabs" aria-label={t("admin.administrationSections")}>
+      <nav class="tabs" aria-label={t("admin.administrationSections")}>
         {adminTabs(t).map(({ id: name, label }) => (
           <Link
-            key={name}
             to="/admin"
             search={{ tab: name }}
             activeOptions={{ exact: true, includeSearch: true }}
-            className={tab === name ? "selected" : ""}
+            class={tab() === name ? "selected" : ""}
           >
             {label}
           </Link>
         ))}
       </nav>
-      <p className="muted">{adminTabs(t).find((item) => item.id === tab)?.description}</p>
-      {tab === "roots" ? (
+      <p class="muted">{adminTabs(t).find((item) => item.id === tab())?.description}</p>
+      {tab() === "roots" ? (
         <Roots />
-      ) : tab === "users" ? (
+      ) : tab() === "users" ? (
         <Users />
-      ) : tab === "jobs" ? (
+      ) : tab() === "jobs" ? (
         <Jobs />
-      ) : tab === "offline" ? (
+      ) : tab() === "offline" ? (
         <>
           <Moves />
           <Offline />
         </>
-      ) : tab === "providers" ? (
+      ) : tab() === "providers" ? (
         <Providers />
-      ) : tab === "plugins" ? (
+      ) : tab() === "plugins" ? (
         <Plugins />
       ) : (
         <Audit />
@@ -327,50 +310,37 @@ function Roots() {
   const action = useAction();
   return (
     <>
-      <section className="panel">
+      <section class="panel">
         <h2>{t("admin.gettingStarted")}</h2>
-        <p className="muted">{t("admin.setUpYourLibraryInThisOrder")}</p>
-        <ol className="getting-started">
+        <p class="muted">{t("admin.setUpYourLibraryInThisOrder")}</p>
+        <ol class="getting-started">
           <li>
-            <Trans
-              i18nKey="admin.setupRoots"
-              values={{
+            <SetupLink
+              tab="roots"
+              text={t("admin.setupRoots", {
                 configured: roots.data ? t("admin.configured", { count: roots.data.length }) : "",
-              }}
-              components={{ link: <Link to="/admin" search={{ tab: "roots" }} /> }}
+              })}
             />
           </li>
           <li>
-            <Trans
-              i18nKey="admin.setupJobs"
-              components={{ link: <Link to="/admin" search={{ tab: "jobs" }} /> }}
-            />
+            <SetupLink tab="jobs" text={t("admin.setupJobs")} />
           </li>
           <li>
-            <Trans
-              i18nKey="admin.setupUsers"
-              components={{ link: <Link to="/admin" search={{ tab: "users" }} /> }}
-            />
+            <SetupLink tab="users" text={t("admin.setupUsers")} />
           </li>
           <li>
-            <Trans
-              i18nKey="admin.setupProviders"
-              components={{ link: <Link to="/admin" search={{ tab: "providers" }} /> }}
-            />
+            <SetupLink tab="providers" text={t("admin.setupProviders")} />
           </li>
           <li>
-            <Trans
-              i18nKey="admin.setupOffline"
-              components={{ link: <Link to="/admin" search={{ tab: "offline" }} /> }}
-            />
+            <SetupLink tab="offline" text={t("admin.setupOffline")} />
           </li>
         </ol>
       </section>
-      <p className="notice">{t("admin.originalFilesAreReadOnlyAddingARootDoes")}</p>
+      <p class="notice">{t("admin.originalFilesAreReadOnlyAddingARootDoes")}</p>
       <ErrorNotice error={roots.error || preview.error || action.error || providers.error} />
-      <section className="panel">
+      <section class="panel">
         <h2>{t("admin.changesFromConfigFile")}</h2>
-        <p className="muted">{t("admin.theseAreDifferencesBetweenArchikaYamlAndTheCatalog")}</p>
+        <p class="muted">{t("admin.theseAreDifferencesBetweenArchikaYamlAndTheCatalog")}</p>
         {preview.data && (
           <form
             onSubmit={(event) => {
@@ -384,16 +354,16 @@ function Roots() {
             }}
           >
             {preview.data.changes.map((change) => (
-              <Check key={change.key} name="keys" value={change.key}>
-                <span className="config-change" title={change.existing_id || change.key}>
+              <Check name="keys" value={change.key}>
+                <span class="config-change" title={change.existing_id || change.key}>
                   <strong>{change.name}</strong>
-                  <span className="muted">{change.path}</span>
-                  <span className="badge">{statusLabel(change.action, t)}</span>
+                  <span class="muted">{change.path}</span>
+                  <span class="badge">{statusLabel(change.action, t)}</span>
                 </span>
               </Check>
             ))}
             {!preview.data.changes.length && (
-              <p className="muted">{t("admin.catalogMatchesTheConfigFile")}</p>
+              <p class="muted">{t("admin.catalogMatchesTheConfigFile")}</p>
             )}
             <button disabled={action.isPending || !preview.data.changes.length}>
               {t("admin.applySelectedChanges")}
@@ -404,21 +374,21 @@ function Roots() {
       </section>
       {roots.isPending && <Pending />}
       {roots.data?.map((root) => (
-        <RootEditor key={root.id} root={root} providers={providers.data?.providers || []} />
+        <RootEditor root={root} providers={providers.data?.providers || []} />
       ))}
-      <details className="panel">
+      <details class="panel">
         <summary>{t("admin.addReadOnlyRoot")}</summary>
         <RootForm providers={providers.data?.providers || []} />
       </details>
     </>
   );
 }
-function RootForm({ root = {}, providers = [] }: { root?: Partial<Root>; providers?: Provider[] }) {
+function RootForm(props: { root?: Partial<Root>; providers?: Provider[] }) {
   const { t } = useTranslation();
   const action = useAction(),
-    [error, setError] = useState<unknown>(null),
-    [result, setResult] = useState<unknown>(null);
-  function submit(event: FormEvent<HTMLFormElement>) {
+    [error, setError] = createSignal<unknown>(null),
+    [result, setResult] = createSignal<unknown>(null);
+  function submit(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     setError(null);
@@ -436,8 +406,8 @@ function RootForm({ root = {}, providers = [] }: { root?: Partial<Root>; provide
     };
     action.mutate(
       {
-        path: `/admin/roots${root.id ? `/${encoded(root.id)}` : ""}`,
-        method: root.id ? "PUT" : "POST",
+        path: `/admin/roots${props.root?.id ? `/${encoded(props.root.id)}` : ""}`,
+        method: (props.root ?? {}).id ? "PUT" : "POST",
         body,
       },
       { onSuccess: setResult },
@@ -445,18 +415,18 @@ function RootForm({ root = {}, providers = [] }: { root?: Partial<Root>; provide
   }
   return (
     <form onSubmit={submit}>
-      <div className="form-grid">
+      <div class="form-grid">
         <label>
           {t("admin.stableConfigurationKey")}
-          <input name="key" defaultValue={root.key} required pattern="[A-Za-z0-9_.-]+" />
+          <input name="key" value={(props.root ?? {}).key} required pattern="[A-Za-z0-9_.-]+" />
         </label>
         <label>
           {t("admin.displayName")}
-          <input name="name" defaultValue={root.name} required />
+          <input name="name" value={(props.root ?? {}).name} required />
         </label>
-        <label className="full">
+        <label class="full">
           {t("admin.serverPath")}
-          <input name="path" defaultValue={root.path} required />
+          <input name="path" value={(props.root ?? {}).path} required />
         </label>
         <label>
           {t("admin.watcherQuietPeriodSeconds")}
@@ -465,7 +435,7 @@ function RootForm({ root = {}, providers = [] }: { root?: Partial<Root>; provide
             type="number"
             min="1"
             max="86400"
-            defaultValue={root.quiet_seconds || 10}
+            value={(props.root ?? {}).quiet_seconds || 10}
             required
           />
         </label>
@@ -473,62 +443,61 @@ function RootForm({ root = {}, providers = [] }: { root?: Partial<Root>; provide
           {t("admin.filenameParsingRegex")}
           <input
             name="parser_regex"
-            defaultValue={root.parser_regex || ""}
+            value={(props.root ?? {}).parser_regex || ""}
             placeholder={t("admin.namedCapturesProduceTagsNotTitles")}
           />
         </label>
       </div>
-      <div className="toolbar">
-        <Check name="watch" checked={root.watch}>
+      <div class="toolbar">
+        <Check name="watch" checked={(props.root ?? {}).watch}>
           {t("admin.watchChanges")}
         </Check>
-        <Check name="auto_crawl" checked={root.auto_crawl}>
+        <Check name="auto_crawl" checked={(props.root ?? {}).auto_crawl}>
           {t("admin.automaticallyCrawlChangedWorks")}
         </Check>
-        <Check name="parser_enabled" checked={root.parser_enabled}>
+        <Check name="parser_enabled" checked={(props.root ?? {}).parser_enabled}>
           {t("admin.parseFilenameTags")}
         </Check>
-        <Check name="trust_identity" checked={root.trust_identity}>
+        <Check name="trust_identity" checked={(props.root ?? {}).trust_identity}>
           {t("admin.trustFilesystemIdentity")}
         </Check>
       </div>
       <fieldset>
         <legend>{t("admin.allowedCrawlerProviders")}</legend>
-        {providers.map((provider) => (
+        {(props.providers ?? []).map((provider) => (
           <Check
-            key={provider.id}
             name="providers"
             value={provider.id}
-            checked={root.providers?.includes(provider.id)}
+            checked={(props.root ?? {}).providers?.includes(provider.id)}
           >
             {providerName(provider, t)}
           </Check>
         ))}
       </fieldset>
-      <p className="muted small">
+      <p class="muted small">
         {t("admin.aPathChangePerformsBoundedRelocationVerificationReviewFindings")}
       </p>
-      <button className="primary" disabled={action.isPending}>
-        {root.id ? t("admin.saveRootVerifyRelocation") : t("admin.addRoot")}
+      <button class="primary" disabled={action.isPending}>
+        {(props.root ?? {}).id ? t("admin.saveRootVerifyRelocation") : t("admin.addRoot")}
       </button>
-      <ErrorNotice error={error || action.error} />
-      <Result value={result} />
+      <ErrorNotice error={error() || action.error} />
+      <Result value={result()} />
     </form>
   );
 }
 function RootEditor({ root, providers }: { root: Root; providers: Provider[] }) {
   const { t } = useTranslation();
   const action = useAction(),
-    [preview, setPreview] = useState<unknown>(null);
+    [preview, setPreview] = createSignal<unknown>(null);
   return (
-    <details className="panel">
+    <details class="panel">
       <summary>
-        {root.name} <span className="badge">{statusLabel(root.status, t)}</span>{" "}
-        <span className="muted">{root.path}</span>
+        {root.name} <span class="badge">{statusLabel(root.status, t)}</span>{" "}
+        <span class="muted">{root.path}</span>
       </summary>
-      {root.warning && <p className="notice error">{serverText(root.warning, t)}</p>}
+      {root.warning && <p class="notice error">{serverText(root.warning, t)}</p>}
       {root.pending_path && (
-        <div className="notice">
+        <div class="notice">
           <strong>
             {t("admin.pendingRelocation")}
             {root.pending_path}
@@ -575,9 +544,9 @@ function RootEditor({ root, providers }: { root: Root; providers: Provider[] }) 
       >
         {t("admin.previewRemovingRootMappings")}
       </button>
-      {Boolean(preview) && (
+      {Boolean(preview()) && (
         <>
-          <Result value={preview} />
+          <Result value={preview()} />
           <ConfirmButton
             message={t("admin.removeRoot", { name: root.name })}
             disabled={action.isPending}
@@ -603,19 +572,19 @@ function Users() {
     roots = useAPI<Root[]>(["roots"], "/roots");
   return (
     <>
-      <section className="panel">
+      <section class="panel">
         <h2>{t("admin.userAccounts")}</h2>
-        <p className="muted">
+        <p class="muted">
           {t("admin.rootGrantsAreIndependentAdministratorAccountsHaveAdministrativeAccess")}
         </p>
       </section>
       <ErrorNotice error={users.error || roots.error} />
       {users.isPending && <Pending />}
       {users.data?.map((user) => (
-        <details className="panel" key={user.id}>
+        <details class="panel">
           <summary>
             {user.name}{" "}
-            <span className="badge">
+            <span class="badge">
               {statusLabel(user.admin ? "admin" : "reader", t)}
               {user.disabled ? ` · ${statusLabel("disabled", t)}` : ""}
             </span>
@@ -623,19 +592,19 @@ function Users() {
           <UserForm user={user} roots={roots.data || []} />
         </details>
       ))}
-      <section className="panel">
+      <section class="panel">
         <h2>{t("admin.createUser")}</h2>
-        <p className="muted">{t("admin.chooseAnAccountRoleAndTheRootsThisUser")}</p>
+        <p class="muted">{t("admin.chooseAnAccountRoleAndTheRootsThisUser")}</p>
         <UserForm roots={roots.data || []} />
       </section>
     </>
   );
 }
-function UserForm({ user = {}, roots }: { user?: Partial<AdminUser>; roots: Root[] }) {
+function UserForm(props: { user?: Partial<AdminUser>; roots: Root[] }) {
   const { t } = useTranslation();
   const action = useAction();
-  const [savedName, setSavedName] = useState("");
-  function submit(event: FormEvent<HTMLFormElement>) {
+  const [savedName, setSavedName] = createSignal("");
+  function submit(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
     event.preventDefault();
     const form = event.currentTarget,
       data = new FormData(form);
@@ -644,19 +613,19 @@ function UserForm({ user = {}, roots }: { user?: Partial<AdminUser>; roots: Root
       roots: data.getAll("roots"),
       disabled: data.has("disabled"),
     };
-    if (!user.id) body.name = text(data, "name");
+    if (!(props.user ?? {}).id) body.name = text(data, "name");
     if (data.get("password")) body.password = text(data, "password");
     action.mutate(
       {
-        path: `/admin/users${user.id ? `/${encoded(user.id)}` : ""}`,
-        method: user.id ? "PUT" : "POST",
+        path: `/admin/users${props.user?.id ? `/${encoded(props.user.id)}` : ""}`,
+        method: (props.user ?? {}).id ? "PUT" : "POST",
         body,
       },
       {
         onSuccess: () => {
           const input = form.elements.namedItem("password");
           if (input instanceof HTMLInputElement) input.value = "";
-          if (!user.id) {
+          if (!(props.user ?? {}).id) {
             setSavedName(text(data, "name"));
             form.reset();
           }
@@ -666,49 +635,51 @@ function UserForm({ user = {}, roots }: { user?: Partial<AdminUser>; roots: Root
   }
   return (
     <form onSubmit={submit}>
-      <div className="form-grid">
-        {!user.id && (
+      <div class="form-grid">
+        {!(props.user ?? {}).id && (
           <label>
             {t("auth.username")}
-            <input name="name" autoComplete="off" required />
+            <input name="name" autocomplete="off" required />
           </label>
         )}
         <label>
-          {user.id ? t("admin.newPasswordBlankKeepsCurrent") : t("auth.password")}
+          {(props.user ?? {}).id ? t("admin.newPasswordBlankKeepsCurrent") : t("auth.password")}
           <input
             name="password"
             type="password"
-            autoComplete="new-password"
-            required={!user.id}
-            minLength={12}
+            autocomplete="new-password"
+            required={!(props.user ?? {}).id}
+            minlength={12}
           />
         </label>
       </div>
-      <div className="toolbar">
-        <Check name="admin" checked={user.admin}>
+      <div class="toolbar">
+        <Check name="admin" checked={(props.user ?? {}).admin}>
           {t("admin.administrator")}
         </Check>
-        {user.id && (
-          <Check name="disabled" checked={user.disabled}>
+        {(props.user ?? {}).id && (
+          <Check name="disabled" checked={(props.user ?? {}).disabled}>
             {t("admin.disabled")}
           </Check>
         )}
       </div>
       <fieldset>
         <legend>{t("admin.rootAccess")}</legend>
-        {roots.map((root) => (
-          <Check key={root.id} name="roots" value={root.id} checked={user.roots?.includes(root.id)}>
+        {props.roots.map((root) => (
+          <Check name="roots" value={root.id} checked={(props.user ?? {}).roots?.includes(root.id)}>
             {root.name}
           </Check>
         ))}
       </fieldset>
-      <button className="primary" disabled={action.isPending}>
-        {user.id ? t("admin.updateAccount") : t("admin.createAccount")}
+      <button class="primary" disabled={action.isPending}>
+        {(props.user ?? {}).id ? t("admin.updateAccount") : t("admin.createAccount")}
       </button>
       <ErrorNotice error={action.error} />
       {action.isSuccess && (
-        <p className="notice" role="status">
-          {user.id ? t("admin.accountSaved") : t("admin.createdUser", { name: savedName })}
+        <p class="notice" role="status">
+          {(props.user ?? {}).id
+            ? t("admin.accountSaved")
+            : t("admin.createdUser", { name: savedName() })}
         </p>
       )}
     </form>
@@ -731,22 +702,19 @@ function Jobs() {
     roots = useAPI<Root[]>(["roots"], "/roots"),
     providers = useAPI<Providers>(["providers"], "/admin/providers");
   const action = useAction(),
-    [preview, setPreview] = useState<unknown>(null),
-    [error, setError] = useState<unknown>(null);
-  const [type, setType] = useState("scan"),
-    [showAutomatic, setShowAutomatic] = useState(false);
+    [preview, setPreview] = createSignal<unknown>(null),
+    [error, setError] = createSignal<unknown>(null);
+  const [type, setType] = createSignal("scan"),
+    [showAutomatic, setShowAutomatic] = createSignal(false);
   const isDirect = (job: Job) => job.origin === "manual" && directJobTypes.has(job.type);
-  const hidden = jobs.data?.filter((job) => !isDirect(job)).length ?? 0;
-  const visible = jobs.data?.filter((job) => showAutomatic || isDirect(job));
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  const hidden = createMemo(() => jobs.data?.filter((job) => !isDirect(job)).length ?? 0);
+  const visible = createMemo(() => jobs.data?.filter((job) => showAutomatic() || isDirect(job)));
+  async function submit(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
     event.preventDefault();
     setError(null);
     const data = new FormData(event.currentTarget),
       isPreview =
-        (event.nativeEvent instanceof SubmitEvent &&
-        event.nativeEvent.submitter instanceof HTMLButtonElement
-          ? event.nativeEvent.submitter.value
-          : undefined) === "preview";
+        event.submitter instanceof HTMLButtonElement && event.submitter.value === "preview";
     const body: Record<string, unknown> = {
       type: text(data, "type"),
       ...(data.get("root_id") ? { root_id: text(data, "root_id") } : {}),
@@ -761,41 +729,39 @@ function Jobs() {
   }
   return (
     <>
-      <section className="panel">
+      <section class="panel">
         <h2>{t("admin.explicitBackgroundWork")}</h2>
-        <p className="muted">{t("admin.noStartupScanOrLibraryWidePreconversionIsPerformed")}</p>
+        <p class="muted">{t("admin.noStartupScanOrLibraryWidePreconversionIsPerformed")}</p>
         <form onSubmit={submit}>
-          <div className="form-grid">
+          <div class="form-grid">
             <label>
               {t("admin.jobType")}
               <select
                 name="type"
-                value={type}
-                onChange={(event) => {
+                value={type()}
+                onInput={(event) => {
                   setType(event.target.value);
                   setPreview(null);
                 }}
               >
                 {availableJobTypes(t).map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.label}
-                  </option>
+                  <option value={item.id}>{item.label}</option>
                 ))}
               </select>
-              <small>{availableJobTypes(t).find((item) => item.id === type)?.help}</small>
+              <small>{availableJobTypes(t).find((item) => item.id === type())?.help}</small>
             </label>
             <label>
               {t("library.root")}
               <select name="root_id">
                 <option value="">{t("admin.allPermittedRoots")}</option>
                 {roots.data?.map((root) => (
-                  <option key={root.id} value={root.id}>
+                  <option value={root.id}>
                     {root.name} · {statusLabel(root.status, t)}
                   </option>
                 ))}
               </select>
             </label>
-            {type !== "scan" && type !== "reconcile" && (
+            {type() !== "scan" && type() !== "reconcile" && (
               <>
                 <label>
                   {t("admin.workIdsCommaOrNewline")}
@@ -807,38 +773,36 @@ function Jobs() {
                 </label>
               </>
             )}
-            {type === "crawl_bulk" && (
+            {type() === "crawl_bulk" && (
               <label>
                 {t("admin.provider")}
                 <select name="provider" required>
                   <option value="">{t("admin.selectProvider")}</option>
                   {providers.data?.providers.map((provider) => (
-                    <option key={provider.id} value={provider.id}>
-                      {providerName(provider, t)}
-                    </option>
+                    <option value={provider.id}>{providerName(provider, t)}</option>
                   ))}
                 </select>
               </label>
             )}
           </div>
-          <div className="toolbar">
+          <div class="toolbar">
             <button name="action" value="preview" disabled={action.isPending}>
               {t("admin.previewCount")}
             </button>
-            <button className="primary" name="action" value="enqueue" disabled={action.isPending}>
+            <button class="primary" name="action" value="enqueue" disabled={action.isPending}>
               {t("admin.enqueueJob")}
             </button>
           </div>
         </form>
-        <Result value={preview} job />
+        <Result value={preview()} job />
       </section>
-      <section className="panel">
-        <div className="queue-heading">
+      <section class="panel">
+        <div class="queue-heading">
           <div>
             <h2>{t("admin.jobQueue")}</h2>
-            <p className="muted">{t("admin.monitorProgressAndManageQueuedWork")}</p>
+            <p class="muted">{t("admin.monitorProgressAndManageQueuedWork")}</p>
           </div>
-          <div className="toolbar">
+          <div class="toolbar">
             <button
               disabled={action.isPending}
               onClick={() => action.mutate({ path: "/admin/jobs/pause", body: { paused: true } })}
@@ -858,22 +822,22 @@ function Jobs() {
             </button>
           </div>
         </div>
-        <label className="check">
+        <label class="check">
           <input
             type="checkbox"
-            checked={showAutomatic}
-            onChange={(event) => setShowAutomatic(event.target.checked)}
+            checked={showAutomatic()}
+            onInput={(event) => setShowAutomatic(event.target.checked)}
           />
           {t("admin.showAutomaticJobs")}
-          <span className="muted small">
-            {t("admin.hidden", { count: showAutomatic ? 0 : hidden })}
+          <span class="muted small">
+            {t("admin.hidden", { count: showAutomatic() ? 0 : hidden() })}
           </span>
         </label>
         <ErrorNotice
-          error={jobs.error || roots.error || providers.error || action.error || error}
+          error={jobs.error || roots.error || providers.error || action.error || error()}
         />
         {jobs.isPending && <Pending />}
-        <div className="table-wrap">
+        <div class="table-wrap">
           <table>
             <thead>
               <tr>
@@ -885,8 +849,8 @@ function Jobs() {
               </tr>
             </thead>
             <tbody>
-              {visible?.map((job) => (
-                <tr key={job.id}>
+              {visible()?.map((job) => (
+                <tr>
                   <td>
                     <strong title={job.id}>
                       {availableJobTypes(t).find((item) => item.id === job.type)?.label ||
@@ -909,7 +873,7 @@ function Jobs() {
                       {job.done} / {job.total}
                     </small>
                     {job.failed > 0 && (
-                      <small className="error-text">
+                      <small class="error-text">
                         {job.failed}
                         {t("admin.failed")}
                       </small>
@@ -918,14 +882,13 @@ function Jobs() {
                   <td>
                     {roots.data?.find((root) => root.id === job.root_id)?.name ||
                       (job.root_id ? t("admin.unknownRoot") : job.work_id || t("admin.bulk"))}
-                    <small className="error-text">{job.error}</small>
+                    <small class="error-text">{job.error}</small>
                   </td>
                   <td>
-                    <div className="toolbar">
+                    <div class="toolbar">
                       {jobActions(job.state).map((command) => (
                         <button
-                          key={command}
-                          className={command === "cancel" ? "danger" : ""}
+                          class={command === "cancel" ? "danger" : ""}
                           disabled={action.isPending}
                           onClick={() =>
                             action.mutate({
@@ -944,9 +907,9 @@ function Jobs() {
             </tbody>
           </table>
         </div>
-        {visible?.length === 0 && (
-          <p className="muted">
-            {t("admin.noJobs", { scope: showAutomatic ? "" : t("admin.manualJobs") })}
+        {visible()?.length === 0 && (
+          <p class="muted">
+            {t("admin.noJobs", { scope: showAutomatic() ? "" : t("admin.manualJobs") })}
           </p>
         )}
       </section>
@@ -954,23 +917,27 @@ function Jobs() {
   );
 }
 function Offline() {
+  const eligible = () => {
+    const value = preview();
+    return value && "eligible" in value ? value.eligible : undefined;
+  };
   const { t, i18n } = useTranslation();
   const offline = useAPI<OfflinePage>(["offline"], "/admin/offline"),
     action = useAction<OfflineActionResult>();
-  const [selected, setSelected] = useState<string[]>([]),
-    [preview, setPreview] = useState<OfflineActionResult | null>(null),
-    [result, setResult] = useState<unknown>(null);
+  const [selected, setSelected] = createSignal<string[]>([]),
+    [preview, setPreview] = createSignal<OfflineActionResult | null>(null),
+    [result, setResult] = createSignal<unknown>(null);
   function toggle(id: string) {
     setSelected((old) => (old.includes(id) ? old.filter((value) => value !== id) : [...old, id]));
     setPreview(null);
   }
   return (
-    <section className="panel">
+    <section class="panel">
       <h2>{t("admin.missingItems")}</h2>
-      <p className="muted">{t("admin.verifyMissingFilesOrPreviewRemovalOfTheirCatalog")}</p>
-      <p className="notice">{t("admin.anUnavailableRootIsNotProofThatItsWorks")}</p>
+      <p class="muted">{t("admin.verifyMissingFilesOrPreviewRemovalOfTheirCatalog")}</p>
+      <p class="notice">{t("admin.anUnavailableRootIsNotProofThatItsWorks")}</p>
       <ErrorNotice error={offline.error || action.error} />
-      <div className="toolbar">
+      <div class="toolbar">
         <button
           onClick={() => {
             setSelected(offline.data?.items.map((item) => item.id) || []);
@@ -988,10 +955,10 @@ function Offline() {
           {t("admin.clearSelection")}
         </button>
         <button
-          disabled={!selected.length || action.isPending}
+          disabled={!selected().length || action.isPending}
           onClick={() =>
             action.mutate(
-              { path: "/admin/restore", body: { ids: selected } },
+              { path: "/admin/restore", body: { ids: selected() } },
               { onSuccess: setResult },
             )
           }
@@ -999,12 +966,12 @@ function Offline() {
           {t("admin.verifyRestoreSelected")}
         </button>
         <button
-          disabled={!selected.length || action.isPending}
+          disabled={!selected().length || action.isPending}
           onClick={() =>
             action.mutate(
               {
                 path: "/admin/cleanup",
-                body: { ids: selected, preview: true },
+                body: { ids: selected(), preview: true },
               },
               { onSuccess: setPreview },
             )
@@ -1013,18 +980,18 @@ function Offline() {
           {t("admin.previewCleanup")}
         </button>
       </div>
-      {preview && "eligible" in preview && (
-        <section className="panel">
+      {eligible() && (
+        <section class="panel">
           <h2>{t("admin.cleanupPreview")}</h2>
-          <Result value={preview} />
+          <Result value={preview()} />
           <ConfirmButton
-            disabled={!preview.eligible?.length || action.isPending}
+            disabled={!eligible()?.length || action.isPending}
             message={t("admin.removeTheSelectedStillMissingCatalogEntriesAndCaches")}
             onConfirm={() =>
               action.mutate(
                 {
                   path: "/admin/cleanup",
-                  body: { ids: preview.eligible, confirm: true },
+                  body: { ids: eligible(), confirm: true },
                 },
                 {
                   onSuccess: (value) => {
@@ -1040,13 +1007,13 @@ function Offline() {
           </ConfirmButton>
         </section>
       )}
-      <Result value={result} />
-      <p className="muted">
+      <Result value={result()} />
+      <p class="muted">
         {offline.data?.total ?? "…"}
         {t("admin.offlineMissingRecordsThisIsABoundedListVerify")}
       </p>
       {offline.isPending && <Pending />}
-      <div className="table-wrap">
+      <div class="table-wrap">
         <table>
           <thead>
             <tr>
@@ -1058,13 +1025,13 @@ function Offline() {
           </thead>
           <tbody>
             {offline.data?.items.map((work) => (
-              <tr key={work.id}>
+              <tr>
                 <td>
                   <input
                     type="checkbox"
                     aria-label={t("admin.selectWork", { title: work.title })}
-                    checked={selected.includes(work.id)}
-                    onChange={() => toggle(work.id)}
+                    checked={selected().includes(work.id)}
+                    onInput={() => toggle(work.id)}
                   />
                 </td>
                 <td>
@@ -1077,7 +1044,7 @@ function Offline() {
                 </td>
                 <td>
                   {statusLabel(work.index_status, t)}
-                  <small className="error-text">
+                  <small class="error-text">
                     {i18n.resolvedLanguage === "ko" && isErrorCode(work.error_code)
                       ? t(`errors.${work.error_code}`)
                       : work.error_code}
@@ -1112,12 +1079,12 @@ function Moves() {
   const moves = useAPI<Move[]>(["moves"], "/admin/moves"),
     action = useAction();
   return (
-    <section className="panel">
+    <section class="panel">
       <h2>{t("admin.possibleCrossRootMoves")}</h2>
-      <p className="muted">{t("admin.equalSizeAndMtimeAreOnlyCandidateSignalsNot")}</p>
+      <p class="muted">{t("admin.equalSizeAndMtimeAreOnlyCandidateSignalsNot")}</p>
       <ErrorNotice error={moves.error || action.error} />
       {moves.data?.map((move) => (
-        <div key={move.id} className="panel">
+        <div class="panel">
           <p>
             <code>
               {move.from_root} / {move.from_path}
@@ -1152,7 +1119,7 @@ function Moves() {
           </button>
         </div>
       ))}
-      {moves.data?.length === 0 && <p className="muted">{t("admin.noPendingMoveCandidates")}</p>}
+      {moves.data?.length === 0 && <p class="muted">{t("admin.noPendingMoveCandidates")}</p>}
     </section>
   );
 }
@@ -1162,21 +1129,21 @@ function Providers() {
   return (
     <>
       <ErrorNotice error={providers.error} />
-      <section className="panel">
+      <section class="panel">
         <h2>{t("admin.networkRouting")}</h2>
-        <p className="muted">{t("admin.providerRequestsUseTheServerSConfiguredDnsDoh")}</p>
+        <p class="muted">{t("admin.providerRequestsUseTheServerSConfiguredDnsDoh")}</p>
         <dl>
           {Object.entries(providers.data?.network || {}).map(([key, value]) => (
-            <React.Fragment key={key}>
+            <>
               <dt>{key}</dt>
               <dd>{value ? statusLabel(String(value), t) : t("admin.notConfigured")}</dd>
-            </React.Fragment>
+            </>
           ))}
         </dl>
       </section>
       {providers.isPending && <Pending />}
       {providers.data?.providers.map((provider) => (
-        <ProviderEditor key={provider.id} provider={provider} />
+        <ProviderEditor provider={provider} />
       ))}
       <CrawlForm providers={providers.data?.providers || []} />
     </>
@@ -1185,8 +1152,8 @@ function Providers() {
 function ProviderEditor({ provider }: { provider: Provider }) {
   const { t } = useTranslation();
   const action = useAction(),
-    [error, setError] = useState<unknown>(null);
-  function submit(event: FormEvent<HTMLFormElement>) {
+    [error, setError] = createSignal<unknown>(null);
+  function submit(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
     event.preventDefault();
     const form = event.currentTarget,
       data = new FormData(form);
@@ -1216,15 +1183,15 @@ function ProviderEditor({ provider }: { provider: Provider }) {
     }
   }
   return (
-    <details className="panel">
+    <details class="panel">
       <summary>
         {providerName(provider, t)}{" "}
-        <span className="badge">
+        <span class="badge">
           {statusLabel(provider.enabled ? "enabled" : "disabled", t)} ·{" "}
           {statusLabel(provider.status, t)}
         </span>
       </summary>
-      <p className="muted">
+      <p class="muted">
         {provider.id} · {statusLabel(provider.kind, t)} · {provider.version}
         {t("admin.credentials")}{" "}
         {provider.credential_configured
@@ -1242,7 +1209,7 @@ function ProviderEditor({ provider }: { provider: Provider }) {
             name="priority"
             min="0"
             max="1000"
-            defaultValue={provider.priority ?? 100}
+            value={provider.priority ?? 100}
             required
           />
         </label>
@@ -1256,11 +1223,11 @@ function ProviderEditor({ provider }: { provider: Provider }) {
           <input
             type="password"
             name="credentials"
-            autoComplete="off"
+            autocomplete="off"
             placeholder='{"cookie":"…"}'
           />
         </label>
-        <p className="small muted">{t("admin.forEHentaiSupplyTheProviderSCookieCredentials")}</p>
+        <p class="small muted">{t("admin.forEHentaiSupplyTheProviderSCookieCredentials")}</p>
         <button disabled={action.isPending}>{t("admin.saveProvider")}</button>
       </form>
       <ConfirmButton
@@ -1276,40 +1243,35 @@ function ProviderEditor({ provider }: { provider: Provider }) {
       >
         {t("admin.clearCredentials")}
       </ConfirmButton>
-      <ErrorNotice error={error || action.error} />
+      <ErrorNotice error={error() || action.error} />
       {action.isSuccess && <p role="status">{t("admin.providerUpdated")}</p>}
     </details>
   );
 }
-function CrawlForm({ providers, workId }: { providers: Provider[]; workId?: string }) {
+function CrawlForm(props: { providers: Provider[]; workId?: string }) {
   const { t } = useTranslation();
   const roots = useAPI<Root[]>(["roots"], "/roots"),
     action = useAction(),
-    [error, setError] = useState<unknown>(null),
-    [result, setResult] = useState<unknown>(null);
-  function submit(event: FormEvent<HTMLFormElement>) {
+    [error, setError] = createSignal<unknown>(null),
+    [result, setResult] = createSignal<unknown>(null);
+  function submit(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
     event.preventDefault();
     setError(null);
     const data = new FormData(event.currentTarget);
     try {
       const body: Record<string, unknown> = { provider: text(data, "provider") };
-      if (workId) body.work_ids = [workId];
+      if (props.workId) body.work_ids = [props.workId];
       else {
         if (data.get("work_ids")) body.work_ids = list(data.get("work_ids"));
         if (data.get("root_id")) body.root_id = text(data, "root_id");
         if (data.get("query")) body.query = text(data, "query");
       }
       if (data.get("local_json")) body.local_json = json(data.get("local_json"));
-      if (
-        (event.nativeEvent instanceof SubmitEvent &&
-        event.nativeEvent.submitter instanceof HTMLButtonElement
-          ? event.nativeEvent.submitter.value
-          : undefined) === "preview"
-      )
+      if (event.submitter instanceof HTMLButtonElement && event.submitter.value === "preview")
         body.preview = true;
       if (
         !body.preview &&
-        !workId &&
+        !props.workId &&
         !window.confirm(t("admin.enqueueCrawlerWorkForThisSelectedScope"))
       )
         return;
@@ -1319,31 +1281,31 @@ function CrawlForm({ providers, workId }: { providers: Provider[]; workId?: stri
     }
   }
   return (
-    <section className="panel">
-      <h2>{workId ? t("admin.crawlThisWorkImportJson") : t("admin.crawlOrImportLocalJson")}</h2>
-      <p className="muted">{t("admin.selectAProviderAndPreviewTheScopeBeforeFetching")}</p>
+    <section class="panel">
+      <h2>
+        {props.workId ? t("admin.crawlThisWorkImportJson") : t("admin.crawlOrImportLocalJson")}
+      </h2>
+      <p class="muted">{t("admin.selectAProviderAndPreviewTheScopeBeforeFetching")}</p>
       <form onSubmit={submit}>
-        <div className="form-grid">
+        <div class="form-grid">
           <label>
             {t("admin.provider")}
             <select name="provider" required>
-              {providers.map((provider) => (
-                <option key={provider.id} value={provider.id}>
+              {props.providers.map((provider) => (
+                <option value={provider.id}>
                   {providerName(provider, t)} ({provider.id})
                 </option>
               ))}
             </select>
           </label>
-          {!workId && (
+          {!props.workId && (
             <>
               <label>
                 {t("library.root")}
                 <select name="root_id">
                   <option value="">{t("admin.unrestrictedScope")}</option>
                   {roots.data?.map((root) => (
-                    <option key={root.id} value={root.id}>
-                      {root.name}
-                    </option>
+                    <option value={root.id}>{root.name}</option>
                   ))}
                 </select>
               </label>
@@ -1364,10 +1326,10 @@ function CrawlForm({ providers, workId }: { providers: Provider[]; workId?: stri
           value=""
           rows={6}
         />
-        <p className="small muted">
+        <p class="small muted">
           {t("admin.normalizedImportFieldsObjectTitleDescriptionTagsArrayNamespace")}
         </p>
-        <div className="toolbar">
+        <div class="toolbar">
           <button name="action" value="preview" disabled={action.isPending}>
             {t("admin.previewCount")}
           </button>
@@ -1376,8 +1338,8 @@ function CrawlForm({ providers, workId }: { providers: Provider[]; workId?: stri
           </button>
         </div>
       </form>
-      <ErrorNotice error={error || action.error || roots.error} />
-      <Result value={result} job />
+      <ErrorNotice error={error() || action.error || roots.error} />
+      <Result value={result()} job />
     </section>
   );
 }
@@ -1385,8 +1347,8 @@ function Plugins() {
   const { t } = useTranslation();
   const providers = useAPI<Providers>(["providers"], "/admin/providers"),
     action = useAction(),
-    [error, setError] = useState<unknown>(null);
-  function submit(event: FormEvent<HTMLFormElement>) {
+    [error, setError] = createSignal<unknown>(null);
+  function submit(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
     event.preventDefault();
     const form = event.currentTarget,
       data = new FormData(form);
@@ -1410,16 +1372,17 @@ function Plugins() {
   }
   return (
     <>
-      <p className="notice error">
-        <Trans i18nKey="admin.pluginTrust" components={{ strong: <strong /> }} />
+      <p class="notice error">
+        <strong>{t("admin.pluginTrust").slice(8).split("</strong>")[0]}</strong>
+        {t("admin.pluginTrust").split("</strong>")[1]}
       </p>
-      <ErrorNotice error={providers.error || action.error || error} />
+      <ErrorNotice error={providers.error || action.error || error()} />
       {providers.data?.plugins?.map((plugin) => (
-        <PluginEditor key={plugin.id} plugin={plugin} />
+        <PluginEditor plugin={plugin} />
       ))}
-      <section className="panel">
+      <section class="panel">
         <h2>{t("admin.installTrustedPlugin")}</h2>
-        <p className="muted">{t("admin.registerAReviewedExecutableAndItsManifest")}</p>
+        <p class="muted">{t("admin.registerAReviewedExecutableAndItsManifest")}</p>
         <form onSubmit={submit}>
           <label>
             {t("admin.serverExecutablePath")}
@@ -1441,7 +1404,7 @@ function Plugins() {
             rows={12}
           />
           <Check name="trusted">{t("admin.iReviewedThisExecutableAndTrustItToRun")}</Check>
-          <button className="danger" disabled={action.isPending}>
+          <button class="danger" disabled={action.isPending}>
             {t("admin.installTrustedExecutable")}
           </button>
         </form>
@@ -1452,8 +1415,8 @@ function Plugins() {
 function PluginEditor({ plugin }: { plugin: Plugin }) {
   const { t } = useTranslation();
   const action = useAction(),
-    [error, setError] = useState<unknown>(null);
-  function submit(event: FormEvent<HTMLFormElement>) {
+    [error, setError] = createSignal<unknown>(null);
+  function submit(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
     event.preventDefault();
     setError(null);
     const data = new FormData(event.currentTarget);
@@ -1471,7 +1434,7 @@ function PluginEditor({ plugin }: { plugin: Plugin }) {
     }
   }
   return (
-    <details className="panel">
+    <details class="panel">
       <summary>
         {plugin.id} · {plugin.version} · {statusLabel(plugin.enabled ? "enabled" : "disabled", t)}
       </summary>
@@ -1500,7 +1463,7 @@ function PluginEditor({ plugin }: { plugin: Plugin }) {
       >
         {t("admin.uninstallPlugin")}
       </ConfirmButton>
-      <ErrorNotice error={error || action.error} />
+      <ErrorNotice error={error() || action.error} />
     </details>
   );
 }
@@ -1508,9 +1471,9 @@ function Audit() {
   const { t } = useTranslation();
   const audit = useAPI<AuditRecord[]>(["audit"], "/admin/audit");
   return (
-    <section className="panel">
+    <section class="panel">
       <h2>{t("admin.recentAuditRecords")}</h2>
-      <p className="muted">{t("admin.boundedServerAuditLogCredentialsAreNotDisplayed")}</p>
+      <p class="muted">{t("admin.boundedServerAuditLogCredentialsAreNotDisplayed")}</p>
       <ErrorNotice error={audit.error} />
       {audit.isPending ? <Pending /> : <Result value={audit.data} />}
     </section>
@@ -1525,9 +1488,9 @@ export function WorkMetadata({ workId }: { workId: string }) {
     enabled: !!user.admin,
   });
   const action = useAction(),
-    [error, setError] = useState<unknown>(null);
+    [error, setError] = createSignal<unknown>(null);
   const navigate = useNavigate();
-  function submit(event: FormEvent<HTMLFormElement>) {
+  function submit(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     setError(null);
@@ -1550,11 +1513,11 @@ export function WorkMetadata({ workId }: { workId: string }) {
   return (
     <>
       <h2>{t("admin.metadataProvenance")}</h2>
-      <ErrorNotice error={metadata.error || action.error || error} />
+      <ErrorNotice error={metadata.error || action.error || error()} />
       {metadata.isPending && <Pending />}
       <dl>
         {Object.entries(metadata.data?.fields || {}).map(([field, detail]) => (
-          <React.Fragment key={field}>
+          <>
             <dt>{field}</dt>
             <dd>
               {typeof detail === "object" ? (
@@ -1569,12 +1532,12 @@ export function WorkMetadata({ workId }: { workId: string }) {
                 String(detail)
               )}
             </dd>
-          </React.Fragment>
+          </>
         ))}
       </dl>
-      <div className="chips">
+      <div class="chips">
         {metadata.data?.tags?.map((tag) => (
-          <span key={tag}>{tag}</span>
+          <span>{tag}</span>
         ))}
       </div>
       <details>
@@ -1583,9 +1546,9 @@ export function WorkMetadata({ workId }: { workId: string }) {
       </details>
       {user.admin && (
         <>
-          <details className="panel">
+          <details class="panel">
             <summary>{t("admin.editManualFieldsTags")}</summary>
-            <p className="small muted">{t("admin.manualOverridesTakePrecedenceUseNullToClearA")}</p>
+            <p class="small muted">{t("admin.manualOverridesTakePrecedenceUseNullToClearA")}</p>
             <form onSubmit={submit}>
               <JSONField
                 name="fields"
@@ -1596,7 +1559,7 @@ export function WorkMetadata({ workId }: { workId: string }) {
                 {t("admin.resetFieldOverridesCommaOrNewline")}
                 <textarea name="reset_fields" rows={2} />
               </label>
-              <div className="form-grid">
+              <div class="form-grid">
                 <label>
                   {t("admin.addTags")}
                   <textarea name="add_tags" rows={3} />
@@ -1616,10 +1579,10 @@ export function WorkMetadata({ workId }: { workId: string }) {
           <section>
             <h3>{t("admin.matchCandidates")}</h3>
             {!metadata.data?.candidates?.length && (
-              <p className="muted">{t("admin.noCandidatesAwaitingReview")}</p>
+              <p class="muted">{t("admin.noCandidatesAwaitingReview")}</p>
             )}
             {metadata.data?.candidates?.map((candidate) => (
-              <article className="panel" key={candidate.id}>
+              <article class="panel">
                 <h4>{candidate.title}</h4>
                 <p>
                   {candidate.provider} · {candidate.source_id}
@@ -1632,7 +1595,7 @@ export function WorkMetadata({ workId }: { workId: string }) {
                   </a>
                 )}
                 <Result value={candidate.evidence} />
-                <div className="toolbar">
+                <div class="toolbar">
                   <button
                     disabled={action.isPending}
                     onClick={() =>
@@ -1661,7 +1624,7 @@ export function WorkMetadata({ workId }: { workId: string }) {
           </section>
           <CrawlForm providers={providers.data?.providers || []} workId={workId} />
           <hr />
-          <p className="small muted">{t("admin.removeThisWorkFromTheIndexAndCacheOnly")}</p>
+          <p class="small muted">{t("admin.removeThisWorkFromTheIndexAndCacheOnly")}</p>
           <ConfirmButton
             disabled={action.isPending}
             message={t("admin.removeThisWorkSCatalogEntryAndCachedRepresentations")}
@@ -1680,6 +1643,19 @@ export function WorkMetadata({ workId }: { workId: string }) {
           </ConfirmButton>
         </>
       )}
+    </>
+  );
+}
+
+function SetupLink(props: { text: string; tab: string }) {
+  const parts = () => props.text.split(/<\/?link>/);
+  return (
+    <>
+      {parts()[0]}
+      <Link to="/admin" search={{ tab: props.tab }}>
+        {parts()[1]}
+      </Link>
+      {parts()[2]}
     </>
   );
 }

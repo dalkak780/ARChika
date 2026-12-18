@@ -171,7 +171,10 @@ try {
   pass("login rejection, login success, no startup scan");
 
   await page.getByRole("link", { name: "Administration", exact: true }).click();
-  await page.getByRole("link", { name: "Jobs", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Administration sections" })
+    .getByRole("link", { name: "Jobs", exact: true })
+    .click();
   await page.getByRole("button", { name: "Enqueue job", exact: true }).click();
   await page.waitForFunction(
     () =>
@@ -183,6 +186,13 @@ try {
   await page.getByRole("link", { name: "Library", exact: true }).click();
   await page.waitForFunction(() => document.querySelectorAll(".work-card").length === 2);
   pass("explicit discovery and catalog rendering");
+  await page.getByRole("button", { name: "Infinite", exact: true }).click();
+  await page.waitForFunction(
+    () => document.querySelectorAll(".infinite-list .work-card").length === 2,
+  );
+  await page.getByRole("button", { name: "Pages", exact: true }).click();
+  await page.waitForFunction(() => document.querySelectorAll(".card-grid .work-card").length === 2);
+  pass("virtual library and return to numbered pages");
 
   await search("Artist");
   await page.waitForFunction(() => document.querySelectorAll(".work-card").length === 1);
@@ -253,7 +263,13 @@ try {
   await page.getByLabel(/^Mode/).selectOption("scroll");
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await imagesReady();
-  await page.waitForFunction(() => document.querySelectorAll(".reader-image img").length < 19);
+  await page.locator(".continuous-surface").evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await page.waitForURL((url) => Number(url.searchParams.get("page")) > 10);
+  await visible(page.locator('.continuous-page[data-index="18"] img'));
+  await imagesReady();
+  assert.ok((await page.locator(".reader-image img").count()) < 19);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await capture("mobile-continuous-reader");
   if (process.env.ARCHIKA_E2E_SCREENSHOT)

@@ -1,10 +1,12 @@
+import type { JSX } from "@solidjs/web";
+import { createSignal, createEffect, createMemo, createContext, useContext } from "solid-js";
 import i18n, { applyLanguage, isErrorCode } from "./i18n.ts";
-import { useTranslation } from "react-i18next";
-import type { ReactNode, FormEvent } from "react";
-import type { QueryClient, QueryKey, UseQueryOptions } from "@tanstack/react-query";
+import { useTranslation } from "./i18n.ts";
+
+import type { QueryClient, QueryKey, QueryOptions } from "@tanstack/solid-query";
 import type { User, Preferences } from "./types.ts";
-import React, { createContext, useContext, useEffect, useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+
+import { useQuery, useMutation, useQueryClient } from "@tanstack/solid-query";
 let csrf = "";
 function setCsrf(token: string) {
   csrf = token;
@@ -48,7 +50,7 @@ export async function api<T = unknown>(
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
   const value: unknown = response.status === 204 ? null : await response.json().catch(() => null);
-  if (response.status === 401) {
+  if (response.status === 401 && path !== "/auth/login" && path !== "/auth/me") {
     csrf = "";
     for (const client of authClients) client.setQueryData(["me"], null);
   }
@@ -65,13 +67,24 @@ export const encoded = encodeURIComponent;
 export function useAPI<T>(
   key: QueryKey,
   path: string,
-  options: Omit<UseQueryOptions<T, Error>, "queryKey" | "queryFn"> = {},
+  options: Pick<QueryOptions<T, Error>, "enabled" | "staleTime" | "retry" | "refetchInterval"> = {},
 ) {
-  return useQuery({
+  const query = useQuery<T, Error>(() => ({
     queryKey: key,
     queryFn: ({ signal }) => api<T>(path, { signal }),
     ...options,
-  });
+  }));
+  return {
+    get data() {
+      return query.isSuccess ? query.data : undefined;
+    },
+    get error() {
+      return query.error;
+    },
+    get isPending() {
+      return query.isPending;
+    },
+  };
 }
 interface ActionVariables<TBody> {
   path: string;
@@ -81,7 +94,7 @@ interface ActionVariables<TBody> {
 }
 export function useAction<T = unknown, TBody = unknown>() {
   const client = useQueryClient();
-  return useMutation({
+  const mutation = useMutation(() => ({
     mutationFn: ({ path, method = "POST", body }: ActionVariables<TBody>) =>
       api<T>(path, {
         method,
@@ -107,7 +120,27 @@ export function useAction<T = unknown, TBody = unknown>() {
         predicate: (query) => query.queryKey[0] !== "me",
       });
     },
-  });
+  }));
+  return {
+    get data() {
+      return mutation.data;
+    },
+    get error() {
+      return mutation.error;
+    },
+    get isSuccess() {
+      return mutation.isSuccess;
+    },
+    get isPending() {
+      return mutation.isPending;
+    },
+    mutate(
+      input: ActionVariables<TBody>,
+      callbacks?: { onSuccess?: (value: T) => void; onError?: (error: unknown) => void },
+    ) {
+      void mutation.mutate(input).then(callbacks?.onSuccess, callbacks?.onError ?? (() => {}));
+    },
+  };
 }
 const detailedErrors = new Set([
   "index_failed",
@@ -122,36 +155,40 @@ const detailedErrors = new Set([
   "invalid_job",
   "invalid_root",
 ]);
-export function ErrorNotice({ error }: { error: unknown }) {
-  const { t, i18n } = useTranslation();
-  const code =
-    error && typeof error === "object" && "code" in error && typeof error.code === "string"
-      ? error.code
-      : undefined;
-  const message =
-    error && typeof error === "object" && "message" in error && typeof error.message === "string"
-      ? error.message
-      : undefined;
-  const fallback = String(error);
-  if (error instanceof APIError && i18n.resolvedLanguage === "ko" && code && isErrorCode(code))
-    return (
-      <p className="notice error" role="alert" title={code}>
-        {t(`errors.${code}`)}
-        {detailedErrors.has(code) ? ` (${message || fallback})` : ""}
+export function ErrorNotice(props: { error: unknown }) {
+  const view = () => {
+    const { error } = props;
+    const { t, i18n } = useTranslation();
+    const code =
+      error && typeof error === "object" && "code" in error && typeof error.code === "string"
+        ? error.code
+        : undefined;
+    const message =
+      error && typeof error === "object" && "message" in error && typeof error.message === "string"
+        ? error.message
+        : undefined;
+    const fallback = String(error);
+    if (error instanceof APIError && i18n.resolvedLanguage === "ko" && code && isErrorCode(code))
+      return (
+        <p class="notice error" role="alert" title={code}>
+          {t(`errors.${code}`)}
+          {detailedErrors.has(code) ? ` (${message || fallback})` : ""}
+        </p>
+      );
+    return error ? (
+      <p class="notice error" role="alert">
+        {Boolean(code) && <strong>{String(code)}: </strong>}
+        {message || fallback}
       </p>
-    );
-  return error ? (
-    <p className="notice error" role="alert">
-      {Boolean(code) && <strong>{String(code)}: </strong>}
-      {message || fallback}
-    </p>
-  ) : null;
+    ) : null;
+  };
+  return <>{view()}</>;
 }
-export function Pending({ children }: { children?: ReactNode }) {
+export function Pending(props: { children?: JSX.Element }) {
   const { t } = useTranslation();
   return (
-    <p className="muted" role="status">
-      {children ?? t("auth.loading")}
+    <p class="muted" role="status">
+      {props.children ?? t("auth.loading")}
     </p>
   );
 }
@@ -161,76 +198,91 @@ export function useAuth() {
   if (!auth) throw new Error(i18n.t("auth.authProviderRequired"));
   return auth;
 }
-export function Auth({ children }: { children: ReactNode }) {
+export function Auth(props: { children: JSX.Element }) {
   const { t } = useTranslation();
   const client = useQueryClient();
-  useEffect(() => {
-    authClients.add(client);
-    return () => {
-      authClients.delete(client);
-    };
-  }, [client]);
-  const me = useAPI<User | null>(["me"], "/auth/me", { retry: false, staleTime: 60_000 });
-  useEffect(() => {
-    if (me.data) {
-      setCsrf(me.data.csrf || "");
-      applyLanguage(me.data.preferences?.language);
-    }
-  }, [me.data]);
-  if (me.isPending)
-    return (
-      <main className="login">
-        <h1>ARChika</h1>
-        <Pending />
-      </main>
-    );
-  if (!me.data)
-    return (
-      <Login
-        error={!(me.error instanceof APIError && me.error.status === 401) ? me.error : null}
-        onLogin={(user) => {
-          csrf = user.csrf || "";
-          client.setQueryData(["me"], user);
-        }}
-      />
-    );
-  return (
-    <AuthContext.Provider
-      value={{
-        user: me.data,
-        logout: async () => {
-          await api("/auth/logout", { method: "POST", body: {} });
-          csrf = "";
-          client.clear();
-          window.location.replace("/");
-        },
-      }}
-    >
-      {me.data.must_change_password ? (
-        <main className="login">
-          <div className="panel">
-            <h1>{t("nav.changePassword")}</h1>
-            <p>{t("auth.chooseANewPasswordToContinue")}</p>
-            <ChangePassword />
-          </div>
-        </main>
-      ) : (
-        children
-      )}
-    </AuthContext.Provider>
+  createEffect(
+    () => [client],
+    () => {
+      authClients.add(client);
+      return () => {
+        authClients.delete(client);
+      };
+    },
   );
+  const me = useAPI<User | null>(["me"], "/auth/me", { retry: false, staleTime: 60_000 });
+  createEffect(
+    () => [me.data],
+    () => {
+      if (me.data) {
+        setCsrf(me.data.csrf || "");
+        applyLanguage(me.data.preferences?.language);
+      }
+    },
+  );
+  const session = createMemo(() => me.data, {
+    equals: (a, b) => a?.id === b?.id && a?.must_change_password === b?.must_change_password,
+  });
+  const view = () => {
+    const user = session();
+    if (me.isPending)
+      return (
+        <main class="login">
+          <h1>ARChika</h1>
+          <Pending />
+        </main>
+      );
+    if (!user)
+      return (
+        <Login
+          error={!(me.error instanceof APIError && me.error.status === 401) ? me.error : null}
+          onLogin={(user) => {
+            csrf = user.csrf || "";
+            client.setQueryData(["me"], user);
+          }}
+        />
+      );
+    return (
+      <AuthContext
+        value={{
+          get user() {
+            return me.data ?? user;
+          },
+          logout: async () => {
+            await api("/auth/logout", { method: "POST", body: {} });
+            csrf = "";
+            client.clear();
+            window.location.replace("/");
+          },
+        }}
+      >
+        {user.must_change_password ? (
+          <main class="login">
+            <div class="panel">
+              <h1>{t("nav.changePassword")}</h1>
+              <p>{t("auth.chooseANewPasswordToContinue")}</p>
+              <ChangePassword />
+            </div>
+          </main>
+        ) : (
+          props.children
+        )}
+      </AuthContext>
+    );
+  };
+  return <>{view()}</>;
 }
-function Login({ error, onLogin }: { error: unknown; onLogin: (user: User) => void }) {
+function Login(props: { error: unknown; onLogin: (user: User) => void }) {
   const { t } = useTranslation();
-  const [failure, setFailure] = useState<unknown>(null),
-    [busy, setBusy] = useState(false);
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  const [failure, setFailure] = createSignal<unknown>(null),
+    [busy, setBusy] = createSignal(false);
+  async function submit(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
     event.preventDefault();
     setBusy(true);
     setFailure(null);
     const data = new FormData(event.currentTarget);
     try {
-      onLogin(
+      props.onLogin(
         await api<User>("/auth/login", {
           method: "POST",
           body: { name: data.get("name"), password: data.get("password") },
@@ -243,28 +295,28 @@ function Login({ error, onLogin }: { error: unknown; onLogin: (user: User) => vo
     }
   }
   return (
-    <main className="login">
-      <div className="panel">
-        <div className="eyebrow">{t("auth.yourReadOnlyImageLibrary")}</div>
+    <main class="login">
+      <div class="panel">
+        <div class="eyebrow">{t("auth.yourReadOnlyImageLibrary")}</div>
         <h1>
-          ARChika<span className="accent">.</span>
+          ARChika<span class="accent">.</span>
         </h1>
         <p>{t("auth.welcomeBackOpenYourLibrary")}</p>
         <form onSubmit={submit}>
           <label>
             {t("auth.username")}
-            <input name="name" autoComplete="username" required autoFocus />
+            <input name="name" autocomplete="username" required autofocus />
           </label>
           <label>
             {t("auth.password")}
-            <input name="password" type="password" autoComplete="current-password" required />
+            <input name="password" type="password" autocomplete="current-password" required />
           </label>
-          <button className="primary" disabled={busy}>
-            {busy ? t("auth.signingIn") : t("auth.signIn")}
+          <button class="primary" disabled={busy()}>
+            {busy() ? t("auth.signingIn") : t("auth.signIn")}
           </button>
         </form>
-        <ErrorNotice error={failure || error} />
-        <p className="muted small">
+        <ErrorNotice error={failure() || props.error} />
+        <p class="muted small">
           {t("auth.firstInstallationFindTheOneTimeAdministratorPasswordIn")}
         </p>
       </div>
@@ -275,10 +327,10 @@ function Login({ error, onLogin }: { error: unknown; onLogin: (user: User) => vo
 export function ChangePassword() {
   const { t } = useTranslation();
   const client = useQueryClient();
-  const [failure, setFailure] = useState<unknown>(null);
-  const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  const [failure, setFailure] = createSignal<unknown>(null);
+  const [busy, setBusy] = createSignal(false);
+  const [saved, setSaved] = createSignal(false);
+  async function submit(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
@@ -313,15 +365,15 @@ export function ChangePassword() {
     <form onSubmit={submit}>
       <label>
         {t("auth.currentPassword")}
-        <input name="current_password" type="password" autoComplete="current-password" required />
+        <input name="current_password" type="password" autocomplete="current-password" required />
       </label>
       <label>
         {t("auth.newPassword")}
         <input
           name="new_password"
           type="password"
-          autoComplete="new-password"
-          minLength={12}
+          autocomplete="new-password"
+          minlength={12}
           required
         />
       </label>
@@ -330,16 +382,16 @@ export function ChangePassword() {
         <input
           name="confirm_password"
           type="password"
-          autoComplete="new-password"
-          minLength={12}
+          autocomplete="new-password"
+          minlength={12}
           required
         />
       </label>
-      <button className="primary" disabled={busy}>
-        {busy ? t("auth.saving") : t("nav.changePassword")}
+      <button class="primary" disabled={busy()}>
+        {busy() ? t("auth.saving") : t("nav.changePassword")}
       </button>
-      <ErrorNotice error={failure} />
-      {saved && <p role="status">{t("auth.passwordChangedOtherSessionsHaveBeenSignedOut")}</p>}
+      <ErrorNotice error={failure()} />
+      {saved() && <p role="status">{t("auth.passwordChangedOtherSessionsHaveBeenSignedOut")}</p>}
     </form>
   );
 }

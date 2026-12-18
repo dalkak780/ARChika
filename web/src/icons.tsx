@@ -1,5 +1,5 @@
-import React from "react";
-import type { ButtonHTMLAttributes } from "react";
+import type { JSX } from "@solidjs/web";
+import { omit } from "solid-js";
 
 const paths = {
   first: "M4 4v16m8-14-6 6 6 6m8-12-6 6 6 6",
@@ -22,38 +22,35 @@ const paths = {
   metadata: "M12 11v6m0-10h.01 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0",
 } as const;
 export type IconName = keyof typeof paths;
-export function Icon({ name }: { name: IconName }) {
+export function Icon(props: { name: IconName }) {
   return (
     <svg
       width="24"
       height="24"
       viewBox="0 0 24 24"
       stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
+      stroke-width="2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
       fill="none"
       aria-hidden="true"
     >
-      <path d={paths[name]} />
+      <path d={paths[props.name]} />
     </svg>
   );
 }
-export function IconButton({
-  icon,
-  label,
-  children,
-  ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { icon: IconName; label: string }) {
+export function IconButton(
+  props: JSX.IntrinsicElements["button"] & { icon: IconName; label: string },
+) {
   return (
     <button
-      {...props}
-      className={`icon-button ${props.className ?? ""}`}
-      aria-label={label}
-      title={label}
+      {...omit(props, "icon", "label", "children", "class")}
+      class={["icon-button", props.class]}
+      aria-label={props.label}
+      title={props.label}
     >
-      <Icon name={icon} />
-      {children}
+      <Icon name={props.icon} />
+      {props.children}
     </button>
   );
 }

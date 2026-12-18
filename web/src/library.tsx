@@ -1,7 +1,8 @@
+import { createSignal, createEffect, createMemo, onSettled, Show } from "solid-js";
 import { statusLabel, isErrorCode } from "./i18n.ts";
-import { useTranslation } from "react-i18next";
-import type { FormEvent, UIEvent } from "react";
-import type { InfiniteData } from "@tanstack/react-query";
+import { useTranslation } from "./i18n.ts";
+
+import type { InfiniteData } from "@tanstack/solid-query";
 import type {
   Work,
   WorksPage,
@@ -11,9 +12,9 @@ import type {
   Folder,
   FolderListing,
 } from "./types.ts";
-import React, { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import { Link, getRouteApi, useNavigate } from "@tanstack/react-router";
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+
+import { Link, getRouteApi, useNavigate } from "@tanstack/solid-router";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/solid-query";
 import { VirtualLibraryRows } from "./virtual.tsx";
 import { trimOldest } from "./lru.ts";
 import { api, APIError, encoded, useAPI, useAction, ErrorNotice, Pending } from "./api.tsx";
@@ -45,14 +46,14 @@ function Card({ work, search }: { work: Work; search: LibrarySearch }) {
   const client = useQueryClient();
   const thumbnailKey = `${work.id}:${work.version}`;
   const nextFavorite = !work.favorite;
-  const [failed, setFailed] = useState(() => failedThumbnails.has(thumbnailKey));
+  const [failed, setFailed] = createSignal(failedThumbnails.has(thumbnailKey));
   function failThumbnail() {
     failedThumbnails.set(thumbnailKey, true);
     trimOldest(failedThumbnails, 512);
     setFailed(true);
   }
   return (
-    <article className="work-card">
+    <article class="work-card">
       <Link
         to="/read/$workId"
         params={{ workId: work.id }}
@@ -61,11 +62,11 @@ function Card({ work, search }: { work: Work; search: LibrarySearch }) {
           libraryOrigins.set(String(work.id), search);
           trimOldest(libraryOrigins, 64);
         }}
-        className="work-link"
+        class="work-link"
       >
-        <div className="cover">
-          {failed ? (
-            <span className="cover-placeholder" aria-label={t("library.coverUnavailable")}>
+        <div class="cover">
+          {failed() ? (
+            <span class="cover-placeholder" aria-label={t("library.coverUnavailable")}>
               ▧
               <small>
                 {work.cover_unresolved ? t("library.coverNeedsSelection") : t("library.noPreview")}
@@ -80,7 +81,7 @@ function Card({ work, search }: { work: Work; search: LibrarySearch }) {
               onError={failThumbnail}
             />
           )}
-          <span className={`status ${work.index_status}`}>
+          <span class={`status ${work.index_status}`}>
             {statusLabel(work.index_status || "registered", t)}
           </span>
         </div>
@@ -89,7 +90,7 @@ function Card({ work, search }: { work: Work; search: LibrarySearch }) {
           {work.root_name} · {work.relative_path}
         </p>
         {work.error_code && (
-          <small className="error-text" title={work.error_message}>
+          <small class="error-text" title={work.error_message}>
             {i18n.resolvedLanguage === "ko" && isErrorCode(work.error_code)
               ? t(`errors.${work.error_code}`)
               : work.error_code}
@@ -97,9 +98,9 @@ function Card({ work, search }: { work: Work; search: LibrarySearch }) {
         )}
       </Link>
       <button
-        className="favorite-toggle"
+        class="favorite-toggle"
         aria-label={`${work.favorite ? t("library.removeFavorite") : t("library.addFavorite")}: ${work.title}`}
-        aria-pressed={work.favorite}
+        aria-pressed={work.favorite ? "true" : "false"}
         disabled={action.isPending}
         onClick={() =>
           action.mutate(
@@ -139,78 +140,76 @@ export default function Library() {
   const { t } = useTranslation();
   const search = route.useSearch(),
     navigate = useNavigate({ from: "/" });
-  const [query, setQuery] = useState(search.q),
-    [savedName, setSavedName] = useState("");
+  const [query, setQuery] = createSignal(() => search().q),
+    [savedName, setSavedName] = createSignal("");
   const roots = useAPI<Root[]>(["roots"], "/roots"),
     saved = useAPI<SavedSearch[]>(["saved-searches"], "/saved-searches"),
     action = useAction();
-  const [previousQuery, setPreviousQuery] = useState(search.q);
-  if (previousQuery !== search.q) {
-    setPreviousQuery(search.q);
-    setQuery(search.q);
-  }
   const update = (patch: Partial<LibrarySearch>) =>
     navigate({
       search: (previous) => ({ ...previous, ...patch, page: patch.page ?? 1 }),
     });
-  useEffect(() => {
-    const onlyRoot = roots.data?.length === 1 ? roots.data[0] : undefined;
-    if (search.browse === "folders" && !search.root && onlyRoot) {
-      void navigate({
-        search: { ...search, root: onlyRoot.id, folder: "", page: 1 },
-        replace: true,
-      });
-    }
-  }, [navigate, roots.data, search]);
-  function save(event: FormEvent<HTMLFormElement>) {
+  createEffect(
+    () => [navigate, roots.data, search()],
+    () => {
+      const onlyRoot = roots.data?.length === 1 ? roots.data[0] : undefined;
+      if (search().browse === "folders" && !search().root && onlyRoot) {
+        void navigate({
+          search: { ...search(), root: onlyRoot.id, folder: "", page: 1 },
+          replace: true,
+        });
+      }
+    },
+  );
+  function save(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
     event.preventDefault();
     action.mutate(
       {
         path: "/saved-searches",
-        body: { name: savedName, query: search.q, sort: search.sort },
+        body: { name: savedName(), query: search().q, sort: search().sort },
       },
       { onSuccess: () => setSavedName("") },
     );
   }
   return (
-    <main id="main" className="library">
-      <div className="page-heading">
+    <main id="main" class="library">
+      <div class="page-heading">
         <div>
-          <div className="eyebrow">{t("library.browseYourCollection")}</div>
+          <div class="eyebrow">{t("library.browseYourCollection")}</div>
           <h1>{t("nav.library")}</h1>
         </div>
-        <div className="toolbar library-controls">
-          <div className="segmented" aria-label={t("library.browseMode")}>
+        <div class="toolbar library-controls">
+          <div class="segmented" aria-label={t("library.browseMode")}>
             <button
-              aria-pressed={search.browse === "all"}
+              aria-pressed={search().browse === "all" ? "true" : "false"}
               onClick={() => update({ browse: "all", root: "", folder: "" })}
             >
               {t("library.allWorks")}
             </button>
             <button
-              aria-pressed={search.browse === "folders"}
+              aria-pressed={search().browse === "folders" ? "true" : "false"}
               onClick={() => update({ browse: "folders", folder: "" })}
             >
               {t("library.folders")}
             </button>
           </div>
           <button
-            className="favorites-filter"
-            aria-pressed={search.q === "favorite:true"}
-            onClick={() => update({ q: search.q === "favorite:true" ? "" : "favorite:true" })}
+            class="favorites-filter"
+            aria-pressed={search().q === "favorite:true" ? "true" : "false"}
+            onClick={() => update({ q: search().q === "favorite:true" ? "" : "favorite:true" })}
           >
             <Icon name="favorite" />
             {t("library.favorites")}
           </button>
-          <div className="segmented" aria-label={t("library.libraryView")}>
+          <div class="segmented" aria-label={t("library.libraryView")}>
             <button
-              aria-pressed={search.view === "pages"}
+              aria-pressed={search().view === "pages" ? "true" : "false"}
               onClick={() => update({ view: "pages" })}
             >
               {t("library.pages")}
             </button>
             <button
-              aria-pressed={search.view === "infinite"}
+              aria-pressed={search().view === "infinite" ? "true" : "false"}
               onClick={() => update({ view: "infinite" })}
             >
               {t("library.infinite")}
@@ -218,35 +217,35 @@ export default function Library() {
           </div>
         </div>
       </div>
-      <section className="panel filters" aria-label={t("library.libraryFilters")}>
+      <section class="panel filters" aria-label={t("library.libraryFilters")}>
         <form
-          className="search-form"
+          class="search-form"
           onSubmit={(event) => {
             event.preventDefault();
-            void update({ q: query });
+            void update({ q: query() });
           }}
         >
-          <label className="grow">
+          <label class="grow">
             {t("library.search")}
             <input
               type="search"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              value={query()}
+              onInput={(event) => setQuery(event.target.value)}
               placeholder={t("library.titlePathTag")}
             />
           </label>
-          <button className="primary">{t("library.search")}</button>
+          <button class="primary">{t("library.search")}</button>
         </form>
-        <div className="toolbar">
+        <div class="toolbar">
           <label>
             {t("library.root")}
             <select
-              value={search.root}
-              onChange={(e) => update({ root: e.target.value, folder: "" })}
+              value={search().root}
+              onInput={(e) => update({ root: e.target.value, folder: "" })}
             >
               <option value="">{t("library.allAccessibleRoots")}</option>
               {roots.data?.map((root) => (
-                <option key={root.id} value={root.id}>
+                <option value={root.id}>
                   {root.name} · {statusLabel(root.status, t)}
                 </option>
               ))}
@@ -254,7 +253,7 @@ export default function Library() {
           </label>
           <label>
             {t("library.sort")}
-            <select value={search.sort} onChange={(e) => update({ sort: e.target.value })}>
+            <select value={search().sort} onInput={(e) => update({ sort: e.target.value })}>
               <option value="recent">{t("library.recentlyIndexed")}</option>
               <option value="title">{t("library.title")}</option>
               <option value="mtime">{t("library.fileModified")}</option>
@@ -263,8 +262,8 @@ export default function Library() {
           <label>
             {t("library.direction")}
             <select
-              value={search.direction}
-              onChange={(e) => update({ direction: e.target.value })}
+              value={search().direction}
+              onInput={(e) => update({ direction: e.target.value })}
             >
               <option value="desc">{t("library.descending")}</option>
               <option value="asc">{t("library.ascending")}</option>
@@ -273,23 +272,21 @@ export default function Library() {
           <label>
             {t("library.pageSize")}
             <select
-              value={search.limit}
-              onChange={(e) => update({ limit: Number(e.target.value) })}
+              value={search().limit}
+              onInput={(e) => update({ limit: Number(e.target.value) })}
             >
               {[20, 40, 80, 100].map((n) => (
-                <option key={n}>{n}</option>
+                <option>{n}</option>
               ))}
             </select>
           </label>
         </div>
         <details>
           <summary>{t("library.searchSyntaxSavedSearches")}</summary>
-          <p className="small muted">
-            {t("library.combineAndOrNotAndParenthesesUseQuotedPhrases")}
-          </p>
-          <div className="chips">
+          <p class="small muted">{t("library.combineAndOrNotAndParenthesesUseQuotedPhrases")}</p>
+          <div class="chips">
             {saved.data?.map((item) => (
-              <span key={item.id}>
+              <span>
                 <button onClick={() => update({ q: item.query, sort: item.sort || "recent" })}>
                   {item.name}
                 </button>
@@ -307,31 +304,32 @@ export default function Library() {
               </span>
             ))}
           </div>
-          <form className="inline" onSubmit={save}>
+          <form class="inline" onSubmit={save}>
             <input
               aria-label={t("library.savedSearchName")}
-              value={savedName}
-              onChange={(e) => setSavedName(e.target.value)}
+              value={savedName()}
+              onInput={(e) => setSavedName(e.target.value)}
               placeholder={t("library.nameThisSearch")}
               required
-              maxLength={100}
+              maxlength={100}
             />
             <button disabled={action.isPending}>{t("library.saveCurrentSearch")}</button>
           </form>
         </details>
       </section>
       <ErrorNotice error={roots.error || saved.error || action.error} />
-      {search.browse === "folders" ? (
-        search.root ? (
-          <FolderBrowser search={search} roots={roots.data || []} update={update} />
+      {search().browse === "folders" ? (
+        search().root ? (
+          <Show keyed when={search()}>
+            {(value) => <FolderBrowser search={value} roots={roots.data || []} update={update} />}
+          </Show>
         ) : (
-          <section className="card-grid" aria-label={t("library.roots")}>
+          <section class="card-grid" aria-label={t("library.roots")}>
             {roots.data?.map((root) => (
               <Link
-                key={root.id}
-                className="folder-card"
+                class="folder-card"
                 to="/"
-                search={{ ...search, root: root.id, folder: "", page: 1 }}
+                search={{ ...search(), root: root.id, folder: "", page: 1 }}
               >
                 <h3>{root.name}</h3>
               </Link>
@@ -339,19 +337,21 @@ export default function Library() {
           </section>
         )
       ) : (
-        <LibraryWorks search={search} update={update} />
+        <Show keyed when={search()}>
+          {(value) => <LibraryWorks search={value} update={update} />}
+        </Show>
       )}
     </main>
   );
 }
 function FolderCard({ folder, search }: { folder: Folder; search: LibrarySearch }) {
   const { t } = useTranslation();
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = createSignal(false);
   return (
-    <Link className="folder-card" to="/" search={{ ...search, folder: folder.path, page: 1 }}>
-      <div className="cover">
-        {failed ? (
-          <span className="cover-placeholder" aria-label={t("library.coverUnavailable")}>
+    <Link class="folder-card" to="/" search={{ ...search, folder: folder.path, page: 1 }}>
+      <div class="cover">
+        {failed() ? (
+          <span class="cover-placeholder" aria-label={t("library.coverUnavailable")}>
             ▧<small>{t("library.noPreview")}</small>
           </span>
         ) : (
@@ -363,7 +363,7 @@ function FolderCard({ folder, search }: { folder: Folder; search: LibrarySearch 
             onError={() => setFailed(true)}
           />
         )}
-        <span className="folder-badge">{t("folders.folder")}</span>
+        <span class="folder-badge">{t("folders.folder")}</span>
       </div>
       <h3>{folder.name}</h3>
       <p>{t("common.workCount", { count: folder.works })}</p>
@@ -385,57 +385,56 @@ function FolderBrowser({
     ["folders", search.root, search.folder],
     `/folders?${params}`,
   );
-  const listing = result.data;
+
   const segments = search.folder ? search.folder.split("/") : [];
   return (
     <>
       <ErrorNotice error={result.error} />
       {result.isPending && <Pending />}
-      {listing && (
-        <>
-          <nav className="folder-path" aria-label={t("folders.folderPath")}>
-            {roots.length > 1 && (
-              <Link to="/" search={{ ...search, root: "", folder: "", page: 1 }}>
-                {t("folders.allRoots")}
-              </Link>
-            )}
-            {segments.length ? (
-              <Link to="/" search={{ ...search, folder: "", page: 1 }}>
-                {listing.root_name}
-              </Link>
-            ) : (
-              <span aria-current="page">{listing.root_name}</span>
-            )}
-            {segments.map((segment, index) =>
-              index === segments.length - 1 ? (
-                <span key={index} aria-current="page">
-                  {segment}
-                </span>
-              ) : (
-                <Link
-                  key={index}
-                  to="/"
-                  search={{ ...search, folder: segments.slice(0, index + 1).join("/"), page: 1 }}
-                >
-                  {segment}
+      <Show when={result.data} keyed>
+        {(listing) => (
+          <>
+            <nav class="folder-path" aria-label={t("folders.folderPath")}>
+              {roots.length > 1 && (
+                <Link to="/" search={{ ...search, root: "", folder: "", page: 1 }}>
+                  {t("folders.allRoots")}
                 </Link>
-              ),
+              )}
+              {segments.length ? (
+                <Link to="/" search={{ ...search, folder: "", page: 1 }}>
+                  {listing.root_name}
+                </Link>
+              ) : (
+                <span aria-current="page">{listing.root_name}</span>
+              )}
+              {segments.map((segment, index) =>
+                index === segments.length - 1 ? (
+                  <span aria-current="page">{segment}</span>
+                ) : (
+                  <Link
+                    to="/"
+                    search={{ ...search, folder: segments.slice(0, index + 1).join("/"), page: 1 }}
+                  >
+                    {segment}
+                  </Link>
+                ),
+              )}
+            </nav>
+            {listing.folders.length > 0 && (
+              <section class="card-grid folder-grid" aria-label={t("library.folders")}>
+                {listing.folders.map((folder) => (
+                  <FolderCard folder={folder} search={search} />
+                ))}
+              </section>
             )}
-          </nav>
-          {listing.folders.length > 0 && (
-            <section className="card-grid folder-grid" aria-label={t("library.folders")}>
-              {listing.folders.map((folder) => (
-                <FolderCard key={folder.path} folder={folder} search={search} />
-              ))}
-            </section>
-          )}
-          <LibraryWorks
-            search={search}
-            update={update}
-            hideEmpty={listing.works === 0 && listing.folders.length > 0}
-          />
-        </>
-      )}
+            <LibraryWorks
+              search={search}
+              update={update}
+              hideEmpty={listing.works === 0 && listing.folders.length > 0}
+            />
+          </>
+        )}
+      </Show>
     </>
   );
 }
@@ -449,7 +448,7 @@ function LibraryWorks({
   hideEmpty?: boolean;
 }) {
   return search.view === "infinite" ? (
-    <InfiniteLibrary key={JSON.stringify({ ...search, page: undefined })} search={search} />
+    <InfiniteLibrary search={search} />
   ) : (
     <PagedLibrary search={search} update={update} hideEmpty={hideEmpty} />
   );
@@ -466,16 +465,19 @@ function PagedLibrary({
   const { t, i18n } = useTranslation();
   const key = JSON.stringify(search),
     result = useAPI<WorksPage>(["works", search], workPath(search, search.page));
-  useLayoutEffect(() => {
-    if (result.isPending) return;
-    window.scrollTo(0, scrollPositions.get(key) || 0);
-    const save = () => {
-      scrollPositions.set(key, window.scrollY);
-      trimOldest(scrollPositions, 64);
-    };
-    window.addEventListener("scroll", save, { passive: true });
-    return () => window.removeEventListener("scroll", save);
-  }, [key, result.isPending]);
+  createEffect(
+    () => [key, result.isPending],
+    () => {
+      if (result.isPending) return;
+      window.scrollTo(0, scrollPositions.get(key) || 0);
+      const save = () => {
+        scrollPositions.set(key, window.scrollY);
+        trimOldest(scrollPositions, 64);
+      };
+      window.addEventListener("scroll", save, { passive: true });
+      return () => window.removeEventListener("scroll", save);
+    },
+  );
   return (
     <>
       <ErrorNotice error={result.error} />
@@ -484,29 +486,29 @@ function PagedLibrary({
       ) : (
         result.data && (
           <>
-            <div className="results-count" role="status">
+            <div class="results-count" role="status">
               {t("library.results", {
                 countText: result.data.total.toLocaleString(i18n.language),
                 page: search.page,
               })}
             </div>
-            <div className="card-grid">
+            <div class="card-grid">
               {result.data.items.map((work) => (
-                <Card key={work.id} work={work} search={search} />
+                <Card work={work} search={search} />
               ))}
             </div>
             {!result.data.items.length && !hideEmpty && (
-              <div className="empty">
+              <div class="empty">
                 <h2>{t("library.noMatchingWorks")}</h2>
                 <p>{t("library.changeTheSearchOrAskAnAdministratorToExplicitly")}</p>
               </div>
             )}
-            <nav className="pagination" aria-label={t("library.pages")}>
+            <nav class="pagination" aria-label={t("library.pages")}>
               <button disabled={search.page <= 1} onClick={() => update({ page: search.page - 1 })}>
                 {t("library.previous")}
               </button>
               <form
-                className="inline"
+                class="inline"
                 onSubmit={(event) => {
                   event.preventDefault();
                   update({
@@ -517,12 +519,11 @@ function PagedLibrary({
                 <label>
                   {t("library.page")}
                   <input
-                    key={search.page}
                     name="page"
                     type="number"
                     min="1"
                     max={Math.max(1, Math.ceil(result.data.total / search.limit))}
-                    defaultValue={search.page}
+                    value={search.page}
                   />
                 </label>
                 <span>/ {Math.max(1, Math.ceil(result.data.total / search.limit))}</span>
@@ -544,16 +545,16 @@ function PagedLibrary({
 function InfiniteLibrary({ search }: { search: LibrarySearch }) {
   const { t, i18n } = useTranslation();
   const client = useQueryClient();
-  const container = useRef<HTMLDivElement>(null),
-    [columns, setColumns] = useState(4),
-    [refreshCount, setRefreshCount] = useState(0),
+  const container: { current: HTMLDivElement | null } = { current: null },
+    [columns, setColumns] = createSignal(4),
+    [refreshCount, setRefreshCount] = createSignal(0),
     key = JSON.stringify(search);
-  const initialPageParam: { page: number; cursor?: string } = {
-    page: refreshCount ? 1 : infiniteResume.get(key)?.page || search.page,
-  };
-  const result = useInfiniteQuery({
+  const initialPageParam = (): { page: number; cursor?: string } => ({
+    page: refreshCount() ? 1 : infiniteResume.get(key)?.page || search.page,
+  });
+  const result = useInfiniteQuery(() => ({
     queryKey: ["works-infinite", search],
-    initialPageParam,
+    initialPageParam: initialPageParam(),
     maxPages: 5,
     queryFn: async ({ pageParam, signal }) => ({
       ...(await api<WorksPage>(workPath(search, pageParam.page, pageParam.cursor), {
@@ -565,79 +566,77 @@ function InfiniteLibrary({ search }: { search: LibrarySearch }) {
       last.next_cursor ? { page: last.pageNumber + 1, cursor: last.next_cursor } : undefined,
     getPreviousPageParam: (first) =>
       first.pageNumber > 1 ? { page: first.pageNumber - 1 } : undefined,
-  });
-  const items = result.data?.pages.flatMap((page) => page.items) || [];
-  const startPage = result.data?.pages[0]?.pageNumber;
-  const previousStart = useRef(startPage);
-  const restored = useRef(false);
+  }));
+  const data = () => (result.isSuccess ? result.data : undefined);
+  const items = createMemo(() => data()?.pages.flatMap((page) => page.items) || []);
+  const startPage = createMemo(() => data()?.pages[0]?.pageNumber ?? 0);
+  let previousStart = 0,
+    restored = false;
   function resetScroll() {
     infiniteResume.delete(key);
-    scrollPositions.delete(key);
-    previousStart.current = undefined;
-    restored.current = true;
+    previousStart = 0;
+    restored = true;
     if (container.current) container.current.scrollTop = 0;
   }
   function refresh() {
     resetScroll();
     setRefreshCount((count) => count + 1);
   }
-  const [previousError, setPreviousError] = useState<Error | null>(null);
-  if (previousError !== result.error) {
-    setPreviousError(result.error);
-    if (result.error instanceof APIError && result.error.code === "cursor_stale")
-      setRefreshCount((count) => count + 1);
-  }
-  const refreshOnError = useEffectEvent(resetScroll);
-  useEffect(() => {
-    if (result.error instanceof APIError && result.error.code === "cursor_stale") refreshOnError();
-  }, [result.error]);
-  useEffect(() => {
-    if (refreshCount)
-      void client.resetQueries({
-        queryKey: ["works-infinite", JSON.parse(key)],
-        exact: true,
-      });
-  }, [client, key, refreshCount]);
-  useLayoutEffect(() => {
-    if (!restored.current && startPage && container.current) {
-      const capacity = Math.max(1, Math.floor(container.current.clientWidth / 180));
-      const actualColumns = capacity >= 5 ? 5 : capacity >= 4 ? 4 : capacity >= 2 ? 2 : 1;
-      if (columns !== actualColumns) {
-        setColumns(actualColumns);
-        return;
+  createEffect(
+    () => [result.error],
+    () => {
+      if (result.error instanceof APIError && result.error.code === "cursor_stale") refresh();
+    },
+  );
+  createEffect(
+    () => [client, key, refreshCount()],
+    () => {
+      if (refreshCount())
+        void client.resetQueries({
+          queryKey: ["works-infinite", JSON.parse(key)],
+          exact: true,
+        });
+    },
+  );
+  createEffect(
+    () => [startPage(), columns(), key, search.limit],
+    () => {
+      if (!restored && startPage() && container.current) {
+        const capacity = Math.max(1, Math.floor(container.current.clientWidth / 180));
+        const actualColumns = capacity >= 5 ? 5 : capacity >= 4 ? 4 : capacity >= 2 ? 2 : 1;
+        if (columns() !== actualColumns) {
+          setColumns(actualColumns);
+          return;
+        }
+        const resume = infiniteResume.get(key);
+        if (resume)
+          container.current.scrollTop =
+            (resume.page - startPage()) * Math.ceil(search.limit / columns()) * 312 + resume.offset;
+        restored = true;
       }
-      const resume = infiniteResume.get(key);
-      if (resume)
-        container.current.scrollTop =
-          (resume.page - startPage) * Math.ceil(search.limit / columns) * 312 + resume.offset;
-      restored.current = true;
-    }
-  }, [startPage, columns, key, search.limit]);
-  function saveScroll(event: UIEvent<HTMLDivElement>) {
+    },
+  );
+  function saveScroll(event: Event & { currentTarget: HTMLDivElement }) {
     const top = event.currentTarget.scrollTop,
-      pageHeight = Math.ceil(search.limit / columns) * 312;
-    scrollPositions.set(key, top);
-    trimOldest(scrollPositions, 64);
-    if (startPage)
+      pageHeight = Math.ceil(search.limit / columns()) * 312;
+    if (startPage())
       infiniteResume.set(key, {
-        page: startPage + Math.floor(top / pageHeight),
+        page: startPage() + Math.floor(top / pageHeight),
         offset: top % pageHeight,
       });
     trimOldest(infiniteResume, 64);
   }
-  useLayoutEffect(() => {
-    if (
-      previousStart.current &&
-      startPage &&
-      previousStart.current !== startPage &&
-      container.current
-    ) {
-      container.current.scrollTop +=
-        (previousStart.current - startPage) * Math.ceil(search.limit / columns) * 312;
-    }
-    previousStart.current = startPage;
-  }, [startPage, columns, search.limit]);
-  useEffect(() => {
+  createEffect(
+    () => [startPage(), columns(), search.limit],
+    () => {
+      if (previousStart && startPage() && previousStart !== startPage() && container.current) {
+        container.current.scrollTop +=
+          (previousStart - startPage()) * Math.ceil(search.limit / columns()) * 312;
+      }
+      previousStart = startPage();
+    },
+  );
+  onSettled(() => {
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (!entry) return;
@@ -646,16 +645,16 @@ function InfiniteLibrary({ search }: { search: LibrarySearch }) {
     });
     if (container.current) observer.observe(container.current);
     return () => observer.disconnect();
-  }, []);
+  });
   return (
     <>
       <ErrorNotice error={result.error} />
-      <div className="results-count">
+      <div class="results-count">
         {t("library.infiniteResults", {
-          countText: result.data?.pages[0]?.total.toLocaleString(i18n.language) ?? "…",
+          countText: data()?.pages[0]?.total.toLocaleString(i18n.language) ?? "…",
         })}
       </div>
-      <div className="toolbar">
+      <div class="toolbar">
         <button
           disabled={!result.hasPreviousPage || result.isFetching}
           onClick={() => result.fetchPreviousPage()}
@@ -667,17 +666,18 @@ function InfiniteLibrary({ search }: { search: LibrarySearch }) {
         </button>
       </div>
       <div
-        className="infinite-list"
-        ref={container}
+        class="infinite-list"
+        ref={(el) => {
+          container.current = el;
+        }}
         onScroll={saveScroll}
-        tabIndex={0}
+        tabindex={0}
         aria-label={t("library.scrollableLibraryResults")}
       >
         <VirtualLibraryRows
           container={container}
-          items={items}
-          columns={columns}
-          initialOffset={scrollPositions.get(key) || 0}
+          items={items()}
+          columns={columns()}
           renderItem={(work) => <Card work={work} search={search} />}
           hasNextPage={result.hasNextPage}
           isFetching={result.isFetching}

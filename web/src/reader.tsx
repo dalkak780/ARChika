@@ -1,18 +1,11 @@
+import { createSignal, createEffect, createMemo, onSettled, Show } from "solid-js";
 import i18n from "./i18n.ts";
-import { useTranslation } from "react-i18next";
-import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
+import { useTranslation } from "./i18n.ts";
+
 import type { Page, WorkDetail, LibrarySearch } from "./types.ts";
 import type { Dimensions, GesturePoint, NavigationAction } from "./navigation.ts";
-import React, {
-  useCallback,
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import { getRouteApi, useNavigate, useLocation, useRouter } from "@tanstack/react-router";
+
+import { getRouteApi, useNavigate, useLocation, useRouter } from "@tanstack/solid-router";
 import { VirtualContinuousPages, VirtualPageOverview } from "./virtual.tsx";
 import { trimOldest } from "./lru.ts";
 import { useAPI, useAction, useAuth, api, encoded, ErrorNotice } from "./api.tsx";
@@ -51,7 +44,7 @@ interface PageImageProps {
   page: Page;
   width: number;
   onDimensions: OnDimensions;
-  className?: string;
+  class?: string;
   onLoaded?: () => void;
 }
 interface ContinuousReaderProps {
@@ -63,8 +56,8 @@ interface ContinuousReaderProps {
   zoom: number;
   onDimensions: OnDimensions;
   onLoaded: (page: Page) => void;
-  pointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
-  pointerUp: (event: ReactPointerEvent<HTMLDivElement>) => void;
+  pointerDown: (event: PointerEvent) => void;
+  pointerUp: (event: PointerEvent) => void;
   pointerCancel: () => void;
 }
 const route = getRouteApi("/read/$workId");
@@ -94,19 +87,19 @@ const readerId =
   ).join("");
 
 function DelayedSpinner() {
-  const [visible, setVisible] = useState(false);
-  useEffect(() => {
+  const [visible, setVisible] = createSignal(false);
+  onSettled(() => {
     const timer = setTimeout(() => setVisible(true), 500);
     return () => clearTimeout(timer);
-  }, []);
-  return visible ? <span className="reader-spinner" aria-hidden="true" /> : null;
+  });
+  return <>{visible() && <span class="reader-spinner" aria-hidden="true" />}</>;
 }
-function ReaderBackdrop({ workId }: { workId: string }) {
+function ReaderBackdrop(props: { workId: string }) {
   const { t } = useTranslation();
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = createSignal(false);
   return (
-    <div className="reader-backdrop" aria-busy="true" aria-label={t("reader.loadingReader")}>
-      {!failed && <img src={thumbnailURL(workId)} alt="" onError={() => setFailed(true)} />}
+    <div class="reader-backdrop" aria-busy="true" aria-label={t("reader.loadingReader")}>
+      {!failed() && <img src={thumbnailURL(props.workId)} alt="" onError={() => setFailed(true)} />}
       <DelayedSpinner />
     </div>
   );
@@ -141,124 +134,136 @@ async function decodedPage(workId: string, page: Page, width: number, signal: Ab
   }
   throw new Error(i18n.t("reader.thisPageCouldNotBeDecodedIncludingItsCompatible"));
 }
-function PageImage({
-  workId,
-  page,
-  width,
-  onDimensions,
-  className = "",
-  onLoaded,
-}: PageImageProps) {
+function PageImage(props: PageImageProps) {
   const { t } = useTranslation();
-  const [display, setDisplay] = useState<{
+  const [display, setDisplay] = createSignal<{
     image: CachedPage;
     page: Page;
     key: string;
     cacheKey: string;
   } | null>(null);
-  const [error, setError] = useState<unknown>(null),
-    [retry, setRetry] = useState(0);
-  const loadKey = `${pageKey(workId, page, width)}/${retry}`;
-  const [previousLoadKey, setPreviousLoadKey] = useState(loadKey);
-  if (previousLoadKey !== loadKey) {
-    setPreviousLoadKey(loadKey);
-    setError(null);
-  }
-  const pngKey = pageKey(workId, page, width, true),
-    originalKey = pageKey(workId, page, width);
-  const png = pageCache.get(pngKey),
-    cached = png ?? pageCache.get(originalKey);
-  const image =
-    cached && decodedPages.has(cached)
-      ? { image: cached, page, key: loadKey, cacheKey: png ? pngKey : originalKey }
-      : display;
-  const dimensions = image && decodedPages.get(image.image);
-  const displayedOrdinal = image?.page.ordinal;
-  useLayoutEffect(() => {
-    if (dimensions && displayedOrdinal !== undefined)
-      onDimensions(displayedOrdinal, dimensions.width, dimensions.height);
-  }, [dimensions, displayedOrdinal, onDimensions]);
-  const loading = image?.key !== loadKey;
-  const notifyLoaded = useEffectEvent(() => onLoaded?.());
-  useEffect(() => {
-    if (!loading) notifyLoaded();
-  }, [loading, loadKey]);
-  const displayedKey = image?.cacheKey;
-  useLayoutEffect(() => {
-    if (!displayedKey) return;
-    return pageCache.retain(displayedKey);
-  }, [displayedKey]);
-  const loadPage = useEffectEvent((signal: AbortSignal) =>
-    decodedPage(workId, page, width, signal),
+  const [error, setError] = createSignal<unknown>(null),
+    [retry, setRetry] = createSignal(0);
+  const loadKey = createMemo(() => `${pageKey(props.workId, props.page, props.width)}/${retry()}`);
+  createEffect(
+    () => [loadKey()],
+    () => {
+      setError(null);
+    },
   );
-  const showPage = useEffectEvent((value: CachedPage, cacheKey: string) =>
-    setDisplay({ image: value, page, key: loadKey, cacheKey }),
+  const pngKey = createMemo(() => pageKey(props.workId, props.page, props.width, true)),
+    originalKey = createMemo(() => pageKey(props.workId, props.page, props.width));
+  const png = createMemo(() => pageCache.get(pngKey())),
+    cached = createMemo(() => png() ?? pageCache.get(originalKey()));
+  const image = createMemo(() => {
+    const hit = cached();
+    return hit && decodedPages.has(hit)
+      ? { image: hit, page: props.page, key: loadKey(), cacheKey: png() ? pngKey() : originalKey() }
+      : display();
+  });
+  const dimensions = createMemo(() => {
+    const v = image();
+    return v && decodedPages.get(v.image);
+  });
+  const displayedOrdinal = createMemo(() => image()?.page.ordinal);
+  createEffect(
+    () => [dimensions(), displayedOrdinal()] as const,
+    ([size, ordinal]) => {
+      if (size && ordinal !== undefined) props.onDimensions(ordinal, size.width, size.height);
+    },
   );
-  useEffect(() => {
-    const controller = new AbortController();
-    let release: (() => void) | undefined;
-    void loadPage(controller.signal)
-      .then((result) => {
-        if (controller.signal.aborted) {
-          result.release();
-          return;
-        }
-        release = result.release;
-        showPage(result.image, result.key);
-      })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) setError(error);
-      });
-    return () => {
-      controller.abort();
-      release?.();
-    };
-  }, [loadKey]);
+  const loading = createMemo(() => image()?.key !== loadKey());
+  const notifyLoaded = () => props.onLoaded?.();
+  createEffect(
+    () => [loading(), loadKey()],
+    () => {
+      if (!loading()) notifyLoaded();
+    },
+  );
+  const displayedKey = createMemo(() => image()?.cacheKey);
+  createEffect(displayedKey, (key) => (key ? pageCache.retain(key) : undefined));
+  const loadPage = (signal: AbortSignal) =>
+    decodedPage(props.workId, props.page, props.width, signal);
+  const showPage = (value: CachedPage, cacheKey: string) =>
+    setDisplay({ image: value, page: props.page, key: loadKey(), cacheKey });
+  createEffect(
+    () => [loadKey()],
+    () => {
+      const controller = new AbortController();
+      let release: (() => void) | undefined;
+      void loadPage(controller.signal)
+        .then((result) => {
+          if (controller.signal.aborted) {
+            result.release();
+            return;
+          }
+          release = result.release;
+          showPage(result.image, result.key);
+        })
+        .catch((error: unknown) => {
+          if (!controller.signal.aborted) setError(error);
+        });
+      return () => {
+        controller.abort();
+        release?.();
+      };
+    },
+  );
   return (
     <figure
-      className={`reader-image ${className}`}
-      aria-busy={loading && !error}
+      class={`reader-image ${props.class ?? ""}`}
+      aria-busy={loading() && !error() ? "true" : "false"}
       style={{
-        aspectRatio: dimensions
-          ? `${dimensions.width}/${dimensions.height}`
-          : page.width && page.height
-            ? `${page.width}/${page.height}`
+        "aspect-ratio": dimensions()
+          ? `${dimensions()?.width}/${dimensions()?.height}`
+          : props.page.width && props.page.height
+            ? `${props.page.width}/${props.page.height}`
             : "2/3",
       }}
     >
-      {error ? (
-        <div className="page-error">
-          <ErrorNotice error={error} />
+      {error() ? (
+        <div class="page-error">
+          <ErrorNotice error={error()} />
           <button onClick={() => setRetry((n) => n + 1)}>
             {t("reader.retryPage")}
-            {page.ordinal + 1}
+            {props.page.ordinal + 1}
           </button>
         </div>
       ) : (
         <>
-          {image && (
-            <>
-              <img
-                src={image.image.url}
-                alt={t("reader.pageNumber", { page: image.page.ordinal + 1 })}
-                draggable="false"
-              />
-              {image.image.fallback && (
-                <figcaption>
-                  {t("reader.stillFrameCompatibilityRepresentationAnimationIsNotPreserved")}
-                </figcaption>
-              )}
-            </>
-          )}
-          {loading && <DelayedSpinner key={loadKey} />}
+          <Show keyed when={image()}>
+            {(value) => (
+              <>
+                <img
+                  src={value.image.url}
+                  alt={t("reader.pageNumber", { page: value.page.ordinal + 1 })}
+                  draggable="false"
+                />
+                {value.image.fallback && (
+                  <figcaption>
+                    {t("reader.stillFrameCompatibilityRepresentationAnimationIsNotPreserved")}
+                  </figcaption>
+                )}
+              </>
+            )}
+          </Show>
+          {loading() && <DelayedSpinner />}
         </>
       )}
     </figure>
   );
 }
 export default function Reader() {
+  const params = route.useParams();
+  return (
+    <Show when={params().workId} keyed>
+      {(id) => <WorkReader workId={id} />}
+    </Show>
+  );
+}
+function WorkReader(props: { workId: string }) {
   const { t, i18n } = useTranslation();
-  const { workId } = route.useParams(),
+  const workId = props.workId,
     search = route.useSearch(),
     searchStr = useLocation({ select: (location) => location.searchStr }),
     navigate = useNavigate({ from: "/read/$workId" }),
@@ -281,159 +286,154 @@ export default function Reader() {
   const result = useAPI<WorkDetail>(["work", workId], `/works/${encoded(workId)}`, {
     staleTime: 60_000,
   });
-  const urlPage = new URLSearchParams(searchStr).has("page") ? search.page : null;
-  const [index, setIndex] = useState(() =>
-    urlPage === null ? (positions.get(workId) ?? 0) : urlPage - 1,
+  const urlPage = createMemo(() =>
+    new URLSearchParams(searchStr()).has("page") ? search().page : null,
   );
-  const [location, setLocation] = useState({ workId, page: urlPage });
-  if (location.workId !== workId || location.page !== urlPage) {
-    setLocation({ workId, page: urlPage });
-    setIndex(urlPage === null ? (positions.get(workId) ?? 0) : urlPage - 1);
-  }
-  const [mode, setMode] = useState(user.preferences?.reader_mode || "paged"),
-    [layout, setLayout] = useState(user.preferences?.layout || "single");
-  const [fit, setFit] = useState(user.preferences?.fit || "viewport"),
-    [resize, setResize] = useState(user.preferences?.resize_width || 0),
-    [zoom, setZoom] = useState(1);
-  const [readingDirection, setReadingDirection] = useState(
+  const [index, setIndex] = createSignal(() =>
+    urlPage() === null ? (positions.get(workId) ?? 0) : (urlPage() ?? 1) - 1,
+  );
+  const [mode, setMode] = createSignal(user.preferences?.reader_mode || "paged"),
+    [layout, setLayout] = createSignal(user.preferences?.layout || "single");
+  const [fit, setFit] = createSignal(user.preferences?.fit || "viewport"),
+    [resize, setResize] = createSignal(user.preferences?.resize_width || 0),
+    [zoom, setZoom] = createSignal(1);
+  const [readingDirection, setReadingDirection] = createSignal(
     user.preferences?.reading_direction ?? "ltr",
   );
-  const [preloadCount, setPreloadCount] = useState(user.preferences?.preload_count ?? 2);
-  const [autoSeconds, setAutoSeconds] = useState(user.preferences?.auto_next_seconds ?? 10);
-  const [auto, setAuto] = useState(readAutoNext);
-  const [remaining, setRemaining] = useState(autoSeconds);
-  const skippedPages = Object.values(result.data?.capabilities?.skipped ?? {}).reduce(
-    (sum, count) => sum + count,
-    0,
+  const [preloadCount, setPreloadCount] = createSignal(user.preferences?.preload_count ?? 2);
+  const [autoSeconds, setAutoSeconds] = createSignal(user.preferences?.auto_next_seconds ?? 10);
+  const [auto, setAuto] = createSignal(readAutoNext());
+  const [remaining, setRemaining] = createSignal(autoSeconds());
+  const skippedPages = createMemo(() =>
+    Object.values(result.data?.capabilities?.skipped ?? {}).reduce((sum, count) => sum + count, 0),
   );
-  const [overlay, setOverlay] = useState<"overview" | "options" | "help" | null>(null);
-  const [editingPage, setEditingPage] = useState(false);
-  const [hidden, setHidden] = useState(document.hidden);
-  const resetCountdown = useCallback(() => setRemaining(autoSeconds), [autoSeconds]);
-  const preferenceBody = {
-    reader_mode: mode,
-    layout,
-    fit,
-    resize_width: resize,
-    reading_direction: readingDirection,
-    preload_count: preloadCount,
-    auto_next_seconds: autoSeconds,
-  };
-  const preferenceJSON = JSON.stringify(preferenceBody);
-  const lastSavedPreferences = useRef(preferenceJSON);
-  const savePreferences = useEffectEvent(() => {
-    lastSavedPreferences.current = preferenceJSON;
+  const [overlay, setOverlay] = createSignal<"overview" | "options" | "help" | null>(null);
+  const [editingPage, setEditingPage] = createSignal(false);
+  const [hidden, setHidden] = createSignal(document.hidden);
+  const resetCountdown = () => setRemaining(autoSeconds());
+  const preferenceBody = createMemo(() => ({
+    reader_mode: mode(),
+    layout: layout(),
+    fit: fit(),
+    resize_width: resize(),
+    reading_direction: readingDirection(),
+    preload_count: preloadCount(),
+    auto_next_seconds: autoSeconds(),
+  }));
+  const preferenceJSON = createMemo(() => JSON.stringify(preferenceBody()));
+  let lastSavedPreferences = preferenceJSON();
+  const savePreferences = () => {
+    lastSavedPreferences = preferenceJSON();
     preferenceAction.mutate({
       path: "/preferences",
       method: "PUT",
-      body: preferenceBody,
+      body: preferenceBody(),
       invalidate: [],
     });
-  });
-  useEffect(() => {
-    if (preferenceJSON === lastSavedPreferences.current || preferenceAction.isPending) return;
-    const timer = setTimeout(() => savePreferences(), 500);
-    return () => clearTimeout(timer);
-  }, [preferenceJSON, preferenceAction.isPending]);
-  useEffect(() => {
+  };
+  createEffect(
+    () => [preferenceJSON(), preferenceAction.isPending],
+    () => {
+      if (preferenceJSON() === lastSavedPreferences || preferenceAction.isPending) return;
+      const timer = setTimeout(() => savePreferences(), 500);
+      return () => clearTimeout(timer);
+    },
+  );
+  onSettled(() => {
     const changed = () => setHidden(document.hidden);
     document.addEventListener("visibilitychange", changed);
     return () => document.removeEventListener("visibilitychange", changed);
-  }, []);
-  useEffect(() => {
-    saveAutoNext(false);
-  }, [workId]);
-  const [chrome, setChrome] = useState(true),
-    [metadata, setMetadata] = useState(false),
-    [dimensions, setDimensions] = useState<Record<number, Dimensions>>({}),
-    [browserFullscreen, setBrowserFullscreen] = useState(isBrowserFullscreen);
-  const enteredImmersive = useRef(false),
-    surface = useRef<HTMLElement>(null),
-    pointer = useRef<(GesturePoint & { id: number; type: string }) | null>(null),
-    lastNavigation = useRef<{ time: number; index: number } | null>(null),
-    velocity = useRef(0),
-    direction = useRef(1);
-  const [dimensionsWorkId, setDimensionsWorkId] = useState(workId);
-  if (dimensionsWorkId !== workId) {
-    setDimensionsWorkId(workId);
-    setDimensions({});
-  }
-  const pages = useMemo(
-    () =>
-      (result.data?.pages || []).map((page) => ({
-        ...page,
-        ...dimensions[page.ordinal],
-      })),
-    [result.data?.pages, dimensions],
-  );
-  const [loaded, setLoaded] = useState<Record<string, boolean>>({});
-  const pageLoaded = useCallback(
-    (page: Page) => {
-      const key = pageKey(workId, page, resize);
-      setLoaded((old) => (old[key] ? old : { ...old, [key]: true }));
+  });
+  createEffect(
+    () => [workId],
+    () => {
+      saveAutoNext(false);
     },
-    [workId, resize],
   );
-  const pageIndex = Math.max(0, Math.min(index, Math.max(0, pages.length - 1)));
-  const shown = visiblePages(pages, pageIndex, layout);
-  const readinessKey = JSON.stringify([workId, pageIndex, resize]);
-  const [previousReadinessKey, setPreviousReadinessKey] = useState(readinessKey);
-  if (previousReadinessKey !== readinessKey) {
-    setPreviousReadinessKey(readinessKey);
-    setLoaded({});
-  }
-  useEffect(() => {
-    if (!pages.length) return;
-    positions.set(workId, pageIndex);
-    trimOldest(positions, 64);
-    if (urlPage !== pageIndex + 1)
-      void navigate({
-        search: (old) => ({ ...old, page: pageIndex + 1 }),
-        replace: true,
-      });
-  }, [workId, pageIndex, pages.length, urlPage, navigate]);
-  useEffect(() => {
-    lastNavigation.current = { time: performance.now(), index: pageIndex };
-  }, [workId, pageIndex]);
-  const dimensionsLoaded = useCallback(
-    (ordinal: number, width: number, height: number) =>
-      setDimensions((old) =>
-        old[ordinal]?.width === width && old[ordinal]?.height === height
-          ? old
-          : { ...old, [ordinal]: { width, height } },
-      ),
-    [],
+  const [chrome, setChrome] = createSignal(true),
+    [metadata, setMetadata] = createSignal(false),
+    [dimensions, setDimensions] = createSignal<Record<number, Dimensions>>({}),
+    [browserFullscreen, setBrowserFullscreen] = createSignal(isBrowserFullscreen());
+  let enteredImmersive = false,
+    surface: HTMLElement | undefined,
+    pointer: (GesturePoint & { id: number; type: string }) | null = null,
+    lastNavigation: { time: number; index: number } | null = null,
+    velocity = 0,
+    direction = 1;
+  const pages = createMemo(() =>
+    (result.data?.pages || []).map((page) => ({
+      ...page,
+      ...dimensions()[page.ordinal],
+    })),
   );
-  const go = useCallback(
-    (action: NavigationAction | "chrome") => {
-      if (action === "chrome") {
-        setChrome((value) => !value);
-        return;
-      }
-      resetCountdown();
-      const next = navigatePage(
-        pages,
-        pageIndex,
-        action,
-        mode === "scroll" ? "single" : layout,
-        mode === "scroll" ? [pageIndex] : visiblePages(pages, pageIndex, layout),
-      );
-      const now = performance.now();
-      direction.current = next >= pageIndex ? 1 : -1;
-      const previous = lastNavigation.current ?? { time: now, index: pageIndex };
-      velocity.current = Math.min(
-        20,
-        Math.abs(next - previous.index) / Math.max(0.1, (now - previous.time) / 1000),
-      );
-      lastNavigation.current = { time: now, index: next };
-      setIndex(next);
+  const [loaded, setLoaded] = createSignal<Record<string, boolean>>({});
+  const pageLoaded = (page: Page) => {
+    const key = pageKey(workId, page, resize());
+    setLoaded((old) => (old[key] ? old : { ...old, [key]: true }));
+  };
+  const pageIndex = createMemo(() =>
+    Math.max(0, Math.min(index(), Math.max(0, pages().length - 1))),
+  );
+  const shown = createMemo(() => visiblePages(pages(), pageIndex(), layout()));
+  const readinessKey = createMemo(() => JSON.stringify([workId, pageIndex(), resize()]));
+  createEffect(
+    () => [readinessKey()],
+    () => {
+      setLoaded({});
     },
-    [pages, pageIndex, layout, mode, resetCountdown],
   );
+  createEffect(
+    () => [workId, pageIndex(), pages().length, urlPage(), navigate],
+    () => {
+      if (!pages().length) return;
+      positions.set(workId, pageIndex());
+      trimOldest(positions, 64);
+      if (urlPage() !== pageIndex() + 1)
+        void navigate({
+          search: (old) => ({ ...old, page: pageIndex() + 1 }),
+          replace: true,
+        });
+    },
+  );
+  createEffect(
+    () => [workId, pageIndex()],
+    () => {
+      lastNavigation = { time: performance.now(), index: pageIndex() };
+    },
+  );
+  const dimensionsLoaded = (ordinal: number, width: number, height: number) =>
+    setDimensions((old) =>
+      old[ordinal]?.width === width && old[ordinal]?.height === height
+        ? old
+        : { ...old, [ordinal]: { width, height } },
+    );
+  const go = (action: NavigationAction | "chrome") => {
+    if (action === "chrome") {
+      setChrome((value) => !value);
+      return;
+    }
+    resetCountdown();
+    const next = navigatePage(
+      pages(),
+      pageIndex(),
+      action,
+      mode() === "scroll" ? "single" : layout(),
+      mode() === "scroll" ? [pageIndex()] : visiblePages(pages(), pageIndex(), layout()),
+    );
+    const now = performance.now();
+    direction = next >= pageIndex() ? 1 : -1;
+    const previous = lastNavigation ?? { time: now, index: pageIndex() };
+    velocity = Math.min(
+      20,
+      Math.abs(next - previous.index) / Math.max(0.1, (now - previous.time) / 1000),
+    );
+    lastNavigation = { time: now, index: next };
+    setIndex(next);
+  };
   function exitImmersive() {
     setChrome(true);
-    if (enteredImmersive.current) {
-      enteredImmersive.current = false;
+    if (enteredImmersive) {
+      enteredImmersive = false;
       router.history.back();
     } else
       void navigate({
@@ -442,11 +442,11 @@ export default function Reader() {
       });
   }
   function immersive() {
-    if (search.immersive) return exitImmersive();
-    enteredImmersive.current = true;
+    if (search().immersive) return exitImmersive();
+    enteredImmersive = true;
     setChrome(false);
     void navigate({
-      search: (old) => ({ ...old, page: pageIndex + 1, immersive: true }),
+      search: (old) => ({ ...old, page: pageIndex() + 1, immersive: true }),
     });
   }
   function jump(index: number) {
@@ -466,17 +466,17 @@ export default function Reader() {
     void navigate({
       to: "/read/$workId",
       params: { workId: neighbor.id },
-      search: { page: 1, immersive: search.immersive },
+      search: { page: 1, immersive: search().immersive },
     });
   }
-  const onKey = useEffectEvent((event: KeyboardEvent) => {
-    if (overlay || metadata) return;
+  const onKey = (event: KeyboardEvent) => {
+    if (overlay() || metadata()) return;
     if (event.key === "Escape" && !ignoresKeys(event.target)) {
-      if (search.immersive) exitImmersive();
+      if (search().immersive) exitImmersive();
       else setChrome(true);
       return;
     }
-    const action = keyAction(event, mode, readingDirection);
+    const action = keyAction(event, mode(), readingDirection());
     if (!action) return;
     event.preventDefault();
     switch (action) {
@@ -514,124 +514,155 @@ export default function Reader() {
       default:
         go(action);
     }
-  });
-  useEffect(() => {
+  };
+  onSettled(() => {
     const key = (event: KeyboardEvent) => onKey(event);
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, []);
-  const autoAdvance = useEffectEvent(() => {
-    if (remaining > 1) {
-      setRemaining(remaining - 1);
+  });
+  const autoAdvance = () => {
+    if (remaining() > 1) {
+      setRemaining(remaining() - 1);
       return;
     }
-    if (!pages.length) {
+    if (!pages().length) {
       setAuto(false);
       return;
     }
-    const last = mode === "scroll" ? pageIndex : Math.max(...shown);
-    if (last < pages.length - 1) go("next");
+    const last = mode() === "scroll" ? pageIndex() : Math.max(...shown());
+    if (last < pages().length - 1) go("next");
     else if (neighbors.data?.next) openWork(neighbors.data.next, true);
     else {
       setAuto(false);
       saveAutoNext(false);
     }
-  });
-  const countdownKey = `${workId}:${pageIndex}:${autoSeconds}`;
-  const [previousCountdownKey, setPreviousCountdownKey] = useState(countdownKey);
-  if (previousCountdownKey !== countdownKey) {
-    setPreviousCountdownKey(countdownKey);
-    setRemaining(autoSeconds);
-  }
-  useEffect(() => {
-    if (
-      !auto ||
-      hidden ||
-      overlay ||
-      metadata ||
-      editingPage ||
-      result.isPending ||
-      neighbors.isPending
-    )
-      return;
-    const timer = setInterval(() => autoAdvance(), 1000);
-    return () => clearInterval(timer);
-  }, [auto, hidden, overlay, metadata, editingPage, result.isPending, neighbors.isPending]);
-  useEffect(() => () => pageCache.clearWork(workId), [workId]);
-  useEffect(() => {
-    const visible = mode === "scroll" ? [pageIndex] : shown;
-    if (
-      !visible.every((i) => {
-        const page = pages[i];
-        return page && loaded[pageKey(workId, page, resize)];
-      })
-    )
-      return;
-    const controller = new AbortController();
-    const end = visible.at(-1) ?? pageIndex;
-    const ahead = pages.slice(
-      end + 1,
-      end + 1 + preloadCount * (layout === "spread" && mode === "paged" ? 2 : 1),
-    );
-    const previous = pages[pageIndex - 1];
-    if (previous && preloadCount > 0) ahead.push(previous);
-    async function preload() {
-      for (const page of ahead) {
-        if (controller.signal.aborted) return;
-        try {
-          const result = await decodedPage(workId, page, resize, controller.signal);
-          result.release();
-        } catch {
-          // Visible pages expose failures through their retry UI.
+  };
+  const countdownKey = createMemo(() => `${workId}:${pageIndex()}:${autoSeconds()}`);
+  createEffect(
+    () => [countdownKey()],
+    () => {
+      resetCountdown();
+    },
+  );
+  createEffect(
+    () => [
+      auto(),
+      hidden(),
+      overlay(),
+      metadata(),
+      editingPage(),
+      result.isPending,
+      neighbors.isPending,
+    ],
+    () => {
+      if (
+        !auto() ||
+        hidden() ||
+        overlay() ||
+        metadata() ||
+        editingPage() ||
+        result.isPending ||
+        neighbors.isPending
+      )
+        return;
+      const timer = setInterval(() => autoAdvance(), 1000);
+      return () => clearInterval(timer);
+    },
+  );
+  createEffect(
+    () => [workId],
+    () => () => pageCache.clearWork(workId),
+  );
+  createEffect(
+    () => [
+      workId,
+      pageIndex(),
+      mode(),
+      layout(),
+      shown(),
+      pages(),
+      resize(),
+      loaded(),
+      preloadCount(),
+    ],
+    () => {
+      const visible = mode() === "scroll" ? [pageIndex()] : shown();
+      if (
+        !visible.every((i) => {
+          const page = pages()[i];
+          return page && loaded()[pageKey(workId, page, resize())];
+        })
+      )
+        return;
+      const controller = new AbortController();
+      const end = visible.at(-1) ?? pageIndex();
+      const ahead = pages().slice(
+        end + 1,
+        end + 1 + preloadCount() * (layout() === "spread" && mode() === "paged" ? 2 : 1),
+      );
+      const previous = pages()[pageIndex() - 1];
+      if (previous && preloadCount() > 0) ahead.push(previous);
+      async function preload() {
+        for (const page of ahead) {
+          if (controller.signal.aborted) return;
+          try {
+            const result = await decodedPage(workId, page, resize(), controller.signal);
+            result.release();
+          } catch {
+            // Visible pages expose failures through their retry UI.
+          }
         }
       }
-    }
-    void preload();
-    return () => controller.abort();
-  }, [workId, pageIndex, mode, layout, shown, pages, resize, loaded, preloadCount]);
-  const prefetchPage = useEffectEvent(() => pages[pageIndex]?.ordinal);
-  useEffect(() => {
-    const ordinal = prefetchPage();
-    if (!pages.length || ordinal === undefined) return;
-    const controller = new AbortController();
-    const timer = setTimeout(
-      () =>
-        api(`/works/${encoded(workId)}/prefetch`, {
-          method: "POST",
-          signal: controller.signal,
-          body: {
-            reader_id: readerId,
-            page: ordinal,
-            direction: direction.current,
-            velocity: velocity.current,
-            visible: mode === "scroll" ? 1 : shown.length,
-            byte_budget: 16 * 1024 * 1024,
-            pressure:
-              "connection" in navigator &&
-              navigator.connection &&
-              typeof navigator.connection === "object" &&
-              "saveData" in navigator.connection &&
-              navigator.connection.saveData
-                ? 0.9
-                : 0,
-          },
-        }).catch(() => {}),
-      220,
-    );
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [workId, pageIndex, mode, layout, shown.length, pages.length]);
-  useEffect(
+      void preload();
+      return () => controller.abort();
+    },
+  );
+  const prefetchPage = () => pages()[pageIndex()]?.ordinal;
+  createEffect(
+    () => [workId, pageIndex(), mode(), layout(), shown().length, pages().length],
+    () => {
+      const ordinal = prefetchPage();
+      if (!pages().length || ordinal === undefined) return;
+      const controller = new AbortController();
+      const timer = setTimeout(
+        () =>
+          api(`/works/${encoded(workId)}/prefetch`, {
+            method: "POST",
+            signal: controller.signal,
+            body: {
+              reader_id: readerId,
+              page: ordinal,
+              direction: direction,
+              velocity: velocity,
+              visible: mode() === "scroll" ? 1 : shown().length,
+              byte_budget: 16 * 1024 * 1024,
+              pressure:
+                "connection" in navigator &&
+                navigator.connection &&
+                typeof navigator.connection === "object" &&
+                "saveData" in navigator.connection &&
+                navigator.connection.saveData
+                  ? 0.9
+                  : 0,
+            },
+          }).catch(() => {}),
+        220,
+      );
+      return () => {
+        clearTimeout(timer);
+        controller.abort();
+      };
+    },
+  );
+  createEffect(
+    () => [workId],
     () => () => {
       api(`/works/${encoded(workId)}/prefetch?reader_id=${encoded(readerId)}`, {
         method: "DELETE",
       }).catch(() => {});
     },
-    [workId],
   );
-  useEffect(() => {
+  onSettled(() => {
     // Covers both the Fullscreen API and browser-level fullscreen such as F11.
     const media = window.matchMedia("(display-mode: fullscreen)");
     function changed() {
@@ -645,11 +676,11 @@ export default function Reader() {
       document.removeEventListener("fullscreenchange", changed);
       media.removeEventListener("change", changed);
     };
-  }, []);
+  });
   async function fullscreen() {
     if (document.fullscreenElement) return document.exitFullscreen();
-    if (search.immersive) return exitImmersive();
-    const element = surface.current;
+    if (search().immersive) return exitImmersive();
+    const element = surface;
     try {
       if (element?.requestFullscreen) return await element.requestFullscreen();
     } catch {
@@ -658,7 +689,7 @@ export default function Reader() {
     immersive();
   }
   function pointerCancel() {
-    pointer.current = null;
+    pointer = null;
   }
   function ignoresPointer(target: EventTarget | null) {
     return (
@@ -667,13 +698,13 @@ export default function Reader() {
         !!target.closest('input, button, a, dialog, [role="dialog"], [role="button"]'))
     );
   }
-  function pointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+  function pointerDown(event: PointerEvent) {
     if (ignoresPointer(event.target)) return;
-    if (pointer.current && pointer.current.id !== event.pointerId) {
-      pointer.current.cancelled = true;
+    if (pointer && pointer.id !== event.pointerId) {
+      pointer.cancelled = true;
       return;
     }
-    pointer.current = {
+    pointer = {
       id: event.pointerId,
       x: event.clientX,
       y: event.clientY,
@@ -682,9 +713,9 @@ export default function Reader() {
       type: event.pointerType,
     };
   }
-  function pointerUp(event: ReactPointerEvent<HTMLDivElement>) {
-    const start = pointer.current;
-    pointer.current = null;
+  function pointerUp(event: PointerEvent) {
+    const start = pointer;
+    pointer = null;
     if (
       !start ||
       start.id !== event.pointerId ||
@@ -692,7 +723,7 @@ export default function Reader() {
       window.getSelection()?.toString()
     )
       return;
-    const bounds = surface.current?.getBoundingClientRect();
+    const bounds = surface?.getBoundingClientRect();
     const action = gestureAction(
       start,
       {
@@ -702,9 +733,9 @@ export default function Reader() {
         touches: 1,
       },
       {
-        mode,
-        direction: readingDirection,
-        zoom: zoom * (window.visualViewport?.scale || 1),
+        mode: mode(),
+        direction: readingDirection(),
+        zoom: zoom() * (window.visualViewport?.scale || 1),
         viewportWidth: window.innerWidth,
         left: bounds?.left ?? 0,
         width: bounds?.width ?? window.innerWidth,
@@ -712,14 +743,18 @@ export default function Reader() {
     );
     if (action) go(action);
   }
-  const fullscreenView = browserFullscreen || search.immersive;
-  const zoomStyle: CSSProperties & { "--zoom": number } = { "--zoom": zoom };
-  const work = result.data?.work;
-  const currentPage = pages[pageIndex];
-  const cachedPage = currentPage
-    ? (pageCache.get(pageKey(workId, currentPage, resize, true)) ??
-      pageCache.get(pageKey(workId, currentPage, resize)))
-    : undefined;
+  const fullscreenView = createMemo(() => browserFullscreen() || search().immersive);
+  const zoomStyle = createMemo(() => ({ "--zoom": zoom() }));
+  const work = createMemo(() => result.data?.work);
+  const currentPage = createMemo(() => pages()[pageIndex()]);
+  const cachedPage = createMemo(() => {
+    loaded();
+    const page = currentPage();
+    return page
+      ? (pageCache.get(pageKey(workId, page, resize(), true)) ??
+          pageCache.get(pageKey(workId, page, resize())))
+      : undefined;
+  });
   function cover(entryId: string) {
     action.mutate({
       path: `/works/${encoded(workId)}/cover`,
@@ -728,25 +763,26 @@ export default function Reader() {
       invalidate: [["work", workId], ["works"], ["works-infinite"]],
     });
   }
-  // Read optional fields once; compiled memo dependencies must not dereference an unloaded work.
-  const favorite = work?.favorite ?? false;
-  const nextPage = pages[pageIndex + 1],
-    lastShown = shown.at(-1) ?? pageIndex;
+  const favorite = createMemo(() => work()?.favorite ?? false);
+  const nextPage = createMemo(() => pages()[pageIndex() + 1]),
+    lastShown = createMemo(() => shown().at(-1) ?? pageIndex());
   return (
     <main
       id="main"
-      ref={surface}
-      className={`reader ${fullscreenView ? "immersive" : ""} ${chrome || !fullscreenView ? "" : "chrome-hidden"} fit-${fit}`}
+      ref={(el) => {
+        surface = el;
+      }}
+      class={`reader ${fullscreenView() ? "immersive" : ""} ${chrome() || !fullscreenView() ? "" : "chrome-hidden"} fit-${fit()}`}
     >
-      <header className="reader-toolbar">
-        <div className="toolbar reader-main-toolbar">
+      <header class="reader-toolbar">
+        <div class="toolbar reader-main-toolbar">
           <IconButton icon="close" label={t("reader.closeReader")} onClick={backToLibrary} />
-          <strong className="reader-title" title={work?.title || t("reader.reader")}>
-            {work?.title || t("reader.reader")}
+          <strong class="reader-title" title={work()?.title || t("reader.reader")}>
+            {work()?.title || t("reader.reader")}
           </strong>
           <IconButton
-            icon={fullscreenView ? "exitFullscreen" : "fullscreen"}
-            label={fullscreenView ? t("reader.exitFullscreenF") : t("reader.fullscreenF")}
+            icon={fullscreenView() ? "exitFullscreen" : "fullscreen"}
+            label={fullscreenView() ? t("reader.exitFullscreenF") : t("reader.fullscreenF")}
             onClick={() => void fullscreen()}
           />
           <IconButton
@@ -766,15 +802,15 @@ export default function Reader() {
           />
           <IconButton
             icon="favorite"
-            className={favorite ? "primary" : ""}
-            label={favorite ? t("library.removeFavorite") : t("library.addFavorite")}
-            aria-pressed={favorite}
-            disabled={!work || action.isPending}
+            class={favorite() ? "primary" : ""}
+            label={favorite() ? t("library.removeFavorite") : t("library.addFavorite")}
+            aria-pressed={favorite() ? "true" : "false"}
+            disabled={!work() || action.isPending}
             onClick={() =>
               action.mutate({
                 path: `/works/${encoded(workId)}/favorite`,
                 method: "PUT",
-                body: { favorite: !favorite },
+                body: { favorite: !favorite() },
                 invalidate: [["work", workId], ["works"], ["works-infinite"]],
               })
             }
@@ -786,14 +822,14 @@ export default function Reader() {
           />
         </div>
       </header>
-      {overlay === "options" && (
+      {overlay() === "options" && (
         <ReaderPanel title={t("reader.readerOptions")} close={() => setOverlay(null)}>
-          <div className="reader-settings">
+          <div class="reader-settings">
             <label>
               {t("reader.mode")}
               <select
-                value={mode}
-                onChange={(e) => setMode(e.target.value === "scroll" ? "scroll" : "paged")}
+                value={mode()}
+                onInput={(e) => setMode(e.target.value === "scroll" ? "scroll" : "paged")}
               >
                 <option value="paged">{t("reader.paged")}</option>
                 <option value="scroll">{t("reader.continuous")}</option>
@@ -802,8 +838,8 @@ export default function Reader() {
             <label>
               {t("reader.layout")}
               <select
-                value={layout}
-                onChange={(e) => setLayout(e.target.value === "spread" ? "spread" : "single")}
+                value={layout()}
+                onInput={(e) => setLayout(e.target.value === "spread" ? "spread" : "single")}
               >
                 <option value="single">{t("reader.single")}</option>
                 <option value="spread">{t("reader.twoPageSpread")}</option>
@@ -812,8 +848,8 @@ export default function Reader() {
             <label>
               {t("reader.fit")}
               <select
-                value={fit}
-                onChange={(e) =>
+                value={fit()}
+                onInput={(e) =>
                   setFit(
                     e.target.value === "height"
                       ? "height"
@@ -833,20 +869,18 @@ export default function Reader() {
             </label>
             <label>
               {t("reader.zoom")}
-              <select value={zoom} onChange={(e) => setZoom(Number(e.target.value))}>
+              <select value={zoom()} onInput={(e) => setZoom(Number(e.target.value))}>
                 {[0.75, 1, 1.25, 1.5, 2, 3].map((value) => (
-                  <option key={value} value={value}>
-                    {Math.round(value * 100)}%
-                  </option>
+                  <option value={value}>{Math.round(value * 100)}%</option>
                 ))}
               </select>
             </label>
             <label>
               {t("reader.resize")}
-              <select value={resize} onChange={(e) => setResize(Number(e.target.value))}>
+              <select value={resize()} onInput={(e) => setResize(Number(e.target.value))}>
                 <option value="0">{t("reader.originalDimensions")}</option>
                 {[800, 1200, 1600, 2400].map((value) => (
-                  <option key={value} value={value}>
+                  <option value={value}>
                     {value}
                     {t("reader.pxWide")}
                   </option>
@@ -857,8 +891,8 @@ export default function Reader() {
             <label>
               {t("reader.readingDirection")}
               <select
-                value={readingDirection}
-                onChange={(event) =>
+                value={readingDirection()}
+                onInput={(event) =>
                   setReadingDirection(event.target.value === "rtl" ? "rtl" : "ltr")
                 }
               >
@@ -872,8 +906,8 @@ export default function Reader() {
                 type="number"
                 min={0}
                 max={10}
-                value={preloadCount}
-                onChange={(event) => {
+                value={preloadCount()}
+                onInput={(event) => {
                   const value = event.currentTarget.valueAsNumber;
                   if (Number.isInteger(value) && value >= 0 && value <= 10) setPreloadCount(value);
                 }}
@@ -885,26 +919,26 @@ export default function Reader() {
                 type="number"
                 min={2}
                 max={120}
-                value={autoSeconds}
-                onChange={(event) => {
+                value={autoSeconds()}
+                onInput={(event) => {
                   const value = event.currentTarget.valueAsNumber;
                   if (Number.isInteger(value) && value >= 2 && value <= 120) setAutoSeconds(value);
                 }}
               />
             </label>
           </div>
-          <p className="muted small reader-options-status" role="status">
+          <p class="muted small reader-options-status" role="status">
             {preferenceAction.isPending
               ? t("reader.savingPreferences")
               : t("reader.preferencesSaveAutomaticallyZoomAppliesToThisSession")}
           </p>
-          {skippedPages > 0 && (
-            <p className="muted small">{t("reader.skippedPages", { count: skippedPages })}</p>
+          {skippedPages() > 0 && (
+            <p class="muted small">{t("reader.skippedPages", { count: skippedPages() })}</p>
           )}
           <ErrorNotice error={preferenceAction.error} />
-          {currentPage && (
+          {currentPage() && (
             <a
-              href={`/api/works/${encoded(workId)}/pages/${currentPage.ordinal}`}
+              href={`/api/works/${encoded(workId)}/pages/${currentPage()?.ordinal}`}
               target="_blank"
               rel="noreferrer"
             >
@@ -913,21 +947,21 @@ export default function Reader() {
           )}
         </ReaderPanel>
       )}
-      {overlay === "overview" && (
+      {overlay() === "overview" && (
         <ReaderPanel title={t("reader.pageOverview")} close={() => setOverlay(null)}>
           <button disabled={action.isPending} onClick={() => cover("")}>
             {t("reader.resetCover")}
           </button>
           <ErrorNotice error={action.error} />
           <VirtualPageOverview
-            pages={pages}
-            index={pageIndex}
+            pages={pages()}
+            index={pageIndex()}
             renderPage={(page, index) => (
-              <div className={`overview-tile ${index === pageIndex ? "current" : ""}`}>
+              <div class={`overview-tile ${index === pageIndex() ? "current" : ""}`}>
                 <button
-                  className="thumbnail-button"
+                  class="thumbnail-button"
                   aria-label={t("reader.goToPageNumber", { page: index + 1 })}
-                  aria-current={index === pageIndex ? "page" : undefined}
+                  aria-current={index === pageIndex() ? "page" : undefined}
                   onClick={() => {
                     jump(index);
                     setOverlay(null);
@@ -937,7 +971,7 @@ export default function Reader() {
                   <span>{index + 1}</span>
                 </button>
                 <button
-                  className="cover-button"
+                  class="cover-button"
                   disabled={action.isPending}
                   onClick={() => cover(page.entry_id)}
                   aria-label={t("reader.usePageAsCover", { page: index + 1 })}
@@ -949,9 +983,9 @@ export default function Reader() {
           />
         </ReaderPanel>
       )}
-      {overlay === "help" && (
+      {overlay() === "help" && (
         <ReaderPanel title={t("reader.readerHelpText")} close={() => setOverlay(null)}>
-          <dl className="reader-shortcuts">
+          <dl class="reader-shortcuts">
             <dt>← / →, A / D</dt>
             <dd>{t("reader.previousNextPageReversedInRightToLeftMode")}</dd>
             <dt>Space / Shift+Space</dt>
@@ -974,17 +1008,17 @@ export default function Reader() {
         </ReaderPanel>
       )}
       <button
-        className="reveal-chrome"
+        class="reveal-chrome"
         onClick={() => setChrome((value) => !value)}
-        aria-label={chrome ? t("reader.hideControls") : t("reader.showReaderControls")}
+        aria-label={chrome() ? t("reader.hideControls") : t("reader.showReaderControls")}
       >
-        {chrome ? t("reader.hideControls") : t("reader.controls")}
+        {chrome() ? t("reader.hideControls") : t("reader.controls")}
       </button>
       <ErrorNotice
         error={result.error || action.error || preferenceAction.error || neighbors.error}
       />
-      {result.isPending && <ReaderBackdrop key={workId} workId={workId} />}
-      {metadata && (
+      {result.isPending && <ReaderBackdrop workId={workId} />}
+      {metadata() && (
         <ReaderPanel title={t("reader.workMetadata")} close={() => setMetadata(false)}>
           <WorkMetadata workId={workId} />
         </ReaderPanel>
@@ -1001,16 +1035,16 @@ export default function Reader() {
           {t("reader.retryPageIndexing")}
         </button>
       )}
-      {pages.length ? (
+      {pages().length ? (
         <>
-          {mode === "scroll" ? (
+          {mode() === "scroll" ? (
             <ContinuousReader
               workId={workId}
-              pages={pages}
-              index={pageIndex}
+              pages={pages()}
+              index={pageIndex()}
               setIndex={jump}
-              resize={resize}
-              zoom={zoom}
+              resize={resize()}
+              zoom={zoom()}
               onDimensions={dimensionsLoaded}
               onLoaded={pageLoaded}
               pointerDown={pointerDown}
@@ -1019,48 +1053,50 @@ export default function Reader() {
             />
           ) : (
             <div
-              className="paged-surface"
+              class="paged-surface"
               onPointerDown={pointerDown}
               onPointerUp={pointerUp}
               onPointerCancel={pointerCancel}
               onLostPointerCapture={pointerCancel}
             >
-              <div className={`spread ${shown.length === 2 ? "two" : ""}`} style={zoomStyle}>
-                {visiblePages(pages, pageIndex, layout, readingDirection).map((i, slot) => {
-                  const page = pages[i];
+              <div class={`spread ${shown().length === 2 ? "two" : ""}`} style={zoomStyle()}>
+                {visiblePages(pages(), pageIndex(), layout(), readingDirection()).map((i) => {
+                  const page = pages()[i];
                   return page ? (
                     <PageImage
-                      key={`${workId}-${slot}`}
                       workId={workId}
                       page={page}
-                      width={resize}
+                      width={resize()}
                       onDimensions={dimensionsLoaded}
                       onLoaded={() => pageLoaded(page)}
                     />
                   ) : null;
                 })}
               </div>
-              {layout === "spread" &&
-                known(pages[pageIndex]) &&
-                !wide(pages[pageIndex]) &&
-                nextPage &&
-                !known(nextPage) && (
-                  <div className="dimension-probe" aria-hidden="true">
-                    <PageImage
-                      workId={workId}
-                      page={nextPage}
-                      width={resize}
-                      onDimensions={dimensionsLoaded}
-                    />
-                  </div>
+              {layout() === "spread" &&
+                known(pages()[pageIndex()]) &&
+                !wide(pages()[pageIndex()]) &&
+                !known(nextPage()) && (
+                  <Show when={nextPage()} keyed>
+                    {(page) => (
+                      <div class="dimension-probe" aria-hidden="true">
+                        <PageImage
+                          workId={workId}
+                          page={page}
+                          width={resize()}
+                          onDimensions={dimensionsLoaded}
+                        />
+                      </div>
+                    )}
+                  </Show>
                 )}
             </div>
           )}
-          <footer className="reader-footer">
+          <footer class="reader-footer">
             <nav
-              className="reader-navigation"
+              class="reader-navigation"
               aria-label={t("reader.pageNavigation")}
-              dir={mode === "paged" ? readingDirection : "ltr"}
+              dir={mode() === "paged" ? readingDirection() : "ltr"}
             >
               {neighbors.data?.previous && (
                 <IconButton
@@ -1072,32 +1108,32 @@ export default function Reader() {
               <IconButton
                 icon="first"
                 label={t("reader.firstPageHome")}
-                disabled={pageIndex === 0}
+                disabled={pageIndex() === 0}
                 onClick={() => go("home")}
               />
               <IconButton
                 icon="previous"
                 label={t("reader.previousPage")}
-                disabled={pageIndex === 0}
+                disabled={pageIndex() === 0}
                 onClick={() => go("previous")}
               />
               <PageIndicator
-                index={pageIndex}
-                count={pages.length}
-                editing={editingPage}
+                index={pageIndex()}
+                count={pages().length}
+                editing={editingPage()}
                 setEditing={setEditingPage}
                 jump={jump}
               />
               <IconButton
                 icon="next"
                 label={t("reader.nextPage")}
-                disabled={(mode === "paged" ? lastShown : pageIndex) >= pages.length - 1}
+                disabled={(mode() === "paged" ? lastShown() : pageIndex()) >= pages().length - 1}
                 onClick={() => go("next")}
               />
               <IconButton
                 icon="last"
                 label={t("reader.lastPageEnd")}
-                disabled={(mode === "paged" ? lastShown : pageIndex) >= pages.length - 1}
+                disabled={(mode() === "paged" ? lastShown() : pageIndex()) >= pages().length - 1}
                 onClick={() => go("end")}
               />
               {neighbors.data?.next && (
@@ -1108,49 +1144,49 @@ export default function Reader() {
                 />
               )}
             </nav>
-            <div className="reader-file-row">
-              <small className="reader-file-info" title={currentPage?.entry}>
-                {currentPage?.entry}
-                {currentPage?.width && currentPage.height
-                  ? ` · ${currentPage.width} × ${currentPage.height}`
+            <div class="reader-file-row">
+              <small class="reader-file-info" title={currentPage()?.entry}>
+                {currentPage()?.entry}
+                {currentPage()?.width && currentPage()?.height
+                  ? ` · ${currentPage()?.width} × ${currentPage()?.height}`
                   : ""}
-                {cachedPage
-                  ? ` · ${(cachedPage.blob.size / 1024).toLocaleString(i18n.language, { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false })} KiB`
+                {cachedPage()
+                  ? ` · ${((cachedPage()?.blob.size ?? 0) / 1024).toLocaleString(i18n.language, { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false })} KiB`
                   : ""}
               </small>
               <IconButton
-                icon={auto ? "pause" : "play"}
-                label={auto ? t("reader.pauseAutoNextN") : t("reader.startAutoNextN")}
-                aria-pressed={auto}
+                icon={auto() ? "pause" : "play"}
+                label={auto() ? t("reader.pauseAutoNextN") : t("reader.startAutoNextN")}
+                aria-pressed={auto() ? "true" : "false"}
                 onClick={() => {
                   resetCountdown();
                   setAuto((value) => !value);
                 }}
               >
-                {auto ? t("reader.seconds", { count: remaining }) : null}
+                {auto() ? t("reader.seconds", { count: remaining() }) : null}
               </IconButton>
             </div>
           </footer>
         </>
       ) : (
         !result.isPending &&
-        !result.error && <div className="empty">{t("reader.thisWorkHasNoReadablePages")}</div>
+        !result.error && <div class="empty">{t("reader.thisWorkHasNoReadablePages")}</div>
       )}
     </main>
   );
 }
 
 function ContinuousReader(props: ContinuousReaderProps) {
-  const container = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(800);
-  useLayoutEffect(() => {
+  const container: { current: HTMLDivElement | null } = { current: null };
+  const [width, setWidth] = createSignal(800);
+  onSettled(() => {
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (entry) setWidth(entry.contentRect.width);
     });
     if (container.current) observer.observe(container.current);
     return () => observer.disconnect();
-  }, []);
+  });
   return (
     <VirtualContinuousPages
       pages={props.pages}
@@ -1161,7 +1197,7 @@ function ContinuousReader(props: ContinuousReaderProps) {
       pointerUp={props.pointerUp}
       pointerCancel={props.pointerCancel}
       container={container}
-      width={width}
+      width={width()}
       renderPage={(page) => (
         <PageImage
           workId={props.workId}

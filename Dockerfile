@@ -2,7 +2,7 @@
 
 FROM node:24-trixie-slim AS frontend
 WORKDIR /src/web
-RUN npm install --global pnpm@12.3.4
+RUN npm install --global pnpm@12.29.0
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile
 COPY web/ ./

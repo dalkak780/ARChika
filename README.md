@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/dalkak780/ARChika/actions/workflows/ci.yml/badge.svg)](https://github.com/dalkak780/ARChika/actions/workflows/ci.yml) [![Docker](https://github.com/dalkak780/ARChika/actions/workflows/docker.yml/badge.svg)](https://github.com/dalkak780/ARChika/actions/workflows/docker.yml)
 
-ARChika is a self-hosted gallery and reader for comic and image archives. A single Go binary serves the API and an embedded React UI, and keeps its catalog in SQLite. You don't need Node.js, Redis or a separate database in production.
+ARChika is a self-hosted gallery and reader for comic and image archives. A single Go binary serves the API and an embedded SolidJS 2 UI, and keeps its catalog in SQLite. You don't need Node.js, Redis or a separate database in production.
 
 It reads ZIP/CBZ, RAR/CBR, 7z/CB7 and plain image folders in place and never modifies your files. ARChika starts with its own fresh catalog; it does not import a LANraragi database or offer a LANraragi-compatible API.
 
@@ -79,7 +79,7 @@ Keep the SQLite data directory on a local filesystem; WAL mode doesn't work reli
 
 Requirements: Go 1.25.1+, Node.js 24.11+ and pnpm 12. Linux is the production target; macOS works for development.
 
-The SPA uses TanStack Redact 0.1.5 through its Vite plugin, retaining React imports and the React Compiler. React packages remain installed for types and dependency compatibility. Redact renders synchronously rather than using React's concurrent scheduler. The version is pinned to respect the dependency release-age policy.
+This experimental branch uses SolidJS 2 with the Solid 2 release candidates of TanStack Router and Query. Library rows, the continuous reader and page previews use Solid's keyed lists and browser scroll and resize events. Vite+ supplies the build, test, lint and formatting tools.
 
 ```sh
 make build

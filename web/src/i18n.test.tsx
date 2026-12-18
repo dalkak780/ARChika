@@ -1,7 +1,6 @@
-import React from "react";
 import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToString } from "@solidjs/web";
 import i18n, { resolveLanguage, statusLabel } from "./i18n.ts";
 import { en } from "./locales/en.ts";
 import { ko } from "./locales/ko.ts";
@@ -65,23 +64,23 @@ test("API errors preserve server text in English and translate known codes in Ko
   try {
     await i18n.changeLanguage("en");
     assert.equal(
-      renderToStaticMarkup(<ErrorNotice error={credentials} />),
+      renderToString(() => <ErrorNotice error={credentials} />),
       '<p class="notice error" role="alert"><strong>invalid_credentials: </strong>Invalid account or password</p>',
     );
     await i18n.changeLanguage("ko");
-    const translated = renderToStaticMarkup(<ErrorNotice error={credentials} />);
+    const translated = renderToString(() => <ErrorNotice error={credentials} />);
     assert.ok(translated.includes('title="invalid_credentials"'));
     assert.ok(translated.includes(ko.errors.invalid_credentials));
     assert.ok(!translated.includes("<strong>"));
     assert.ok(!translated.includes("Invalid account or password"));
     assert.ok(
-      renderToStaticMarkup(<ErrorNotice error={query} />).includes(
+      renderToString(() => <ErrorNotice error={query} />).includes(
         `${ko.errors.invalid_query} (Unexpected AND)`,
       ),
     );
-    assert.ok(renderToStaticMarkup(<ErrorNotice error={unknown} />).includes("Server detail"));
+    assert.ok(renderToString(() => <ErrorNotice error={unknown} />).includes("Server detail"));
     assert.ok(
-      renderToStaticMarkup(<ErrorNotice error={new Error("Raw failure")} />).includes(
+      renderToString(() => <ErrorNotice error={new Error("Raw failure")} />).includes(
         "Raw failure",
       ),
     );
@@ -93,7 +92,7 @@ test("API errors preserve server text in English and translate known codes in Ko
 test("structured results translate status labels without changing user data or manifests", async () => {
   try {
     await i18n.changeLanguage("ko");
-    const result = renderToStaticMarkup(
+    const result = renderToString(() => (
       <Result
         value={{
           actor: "admin",
@@ -101,17 +100,17 @@ test("structured results translate status labels without changing user data or m
           detail: '{"user_id":"user-1"}',
           fields: { title: "Original title", status: "ready" },
         }}
-      />,
-    );
+      />
+    ));
     assert.ok(result.includes("계정 수정"));
     assert.ok(result.includes("실행자"));
     assert.ok(result.includes("admin"));
     assert.ok(result.includes("user-1"));
     assert.ok(result.includes("Original title"));
     assert.ok(result.includes("ready"));
-    const manifest = renderToStaticMarkup(
-      <Result value={{ id: "plugin-1", permissions: [] }} raw />,
-    );
+    const manifest = renderToString(() => (
+      <Result value={{ id: "plugin-1", permissions: [] }} raw />
+    ));
     assert.ok(manifest.includes("permissions"));
   } finally {
     await i18n.changeLanguage("en");
@@ -126,7 +125,7 @@ test("index failures retain the archive reason in both languages", async () => {
     for (const language of ["en", "ko"]) {
       await i18n.changeLanguage(language);
       assert.ok(
-        renderToStaticMarkup(<ErrorNotice error={error} />).includes("invalid ZIP archive"),
+        renderToString(() => <ErrorNotice error={error} />).includes("invalid ZIP archive"),
       );
       assert.ok(i18n.t("reader.skippedPages", { count: 3 }).includes("3"));
     }

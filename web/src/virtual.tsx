@@ -1,199 +1,223 @@
-import { useTranslation } from "react-i18next";
-import type { PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
+import { For, createMemo, createEffect, createSignal, onSettled } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { useTranslation } from "./i18n.ts";
 import type { Page, Work } from "./types.ts";
-import React, { Fragment, useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
 
-// TanStack Virtual's useVirtualizer returns mutable methods that React Compiler cannot
-// memoize safely. Its callers live here, opted out with "use no memo", so the rest of the
-// app stays compiled. vite.config.ts disables react/incompatible-library for this file only.
-
-export function VirtualLibraryRows({
-  container,
-  items,
-  columns,
-  initialOffset,
-  renderItem,
-  hasNextPage,
-  isFetching,
-  error,
-  fetchNextPage,
-}: {
-  container: RefObject<HTMLDivElement | null>;
+type Container = { current: HTMLDivElement | null };
+function windowRows(container: Container, count: () => number, size: (index: number) => number) {
+  const [viewport, setViewport] = createSignal({ top: 0, height: window.innerHeight });
+  const layout = createMemo(() => {
+    let end = 0;
+    return Array.from({ length: count() }, (_, index) => {
+      const start = end;
+      end += size(index);
+      return { index, start, end };
+    });
+  });
+  onSettled(() => {
+    const el = container.current;
+    if (!el) return;
+    const update = () => setViewport({ top: el.scrollTop, height: el.clientHeight });
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    el.addEventListener("scroll", update);
+    update();
+    return () => {
+      observer.disconnect();
+      el.removeEventListener("scroll", update);
+    };
+  });
+  function firstAt(top: number) {
+    const all = layout();
+    let lo = 0,
+      hi = all.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if ((all[mid]?.end ?? 0) <= top) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+  const rows = createMemo(() => {
+    const { top, height } = viewport(),
+      all = layout(),
+      lo = firstAt(top);
+    let last = lo;
+    while (last < all.length && (all[last]?.start ?? 0) < top + height) last++;
+    return all.slice(Math.max(0, lo - 2), last + 2);
+  });
+  function scrollToIndex(index: number, center = false) {
+    const el = container.current,
+      row = layout()[index];
+    if (el && row) el.scrollTop = center ? (row.start + row.end - el.clientHeight) / 2 : row.start;
+  }
+  return { rows, firstAt, height: () => layout().at(-1)?.end ?? 0, scrollToIndex };
+}
+export function VirtualLibraryRows(props: {
+  container: Container;
   items: Work[];
   columns: number;
-  initialOffset: number;
-  renderItem: (work: Work) => ReactNode;
+  renderItem: (work: Work) => JSX.Element;
   hasNextPage: boolean;
   isFetching: boolean;
   error: Error | null;
   fetchNextPage: () => Promise<unknown>;
 }) {
-  // TanStack Virtual exposes mutable methods that React Compiler cannot safely memoize.
-  "use no memo";
-  const virtual = useVirtualizer({
-    count: Math.ceil(items.length / columns),
-    getScrollElement: () => container.current,
-    estimateSize: () => 312,
-    overscan: 2,
-    initialOffset,
-  });
-  const rows = virtual.getVirtualItems();
-  const lastRowIndex = rows.at(-1)?.index;
-  const fetchMore = useEffectEvent(fetchNextPage);
-  useEffect(() => {
-    if (
-      (lastRowIndex ?? -Infinity) >= Math.ceil(items.length / columns) - 2 &&
-      hasNextPage &&
-      !isFetching &&
-      !error
-    )
-      void fetchMore();
-  }, [lastRowIndex, items.length, columns, hasNextPage, isFetching, error]);
+  const virtual = windowRows(
+    props.container,
+    () => Math.ceil(props.items.length / props.columns),
+    () => 312,
+  );
+  const rows = virtual.rows;
+  const lastRowIndex = () => rows().at(-1)?.index;
+  createEffect(
+    () => [
+      lastRowIndex(),
+      props.items.length,
+      props.columns,
+      props.hasNextPage,
+      props.isFetching,
+      props.error,
+    ],
+    () => {
+      if (
+        (lastRowIndex() ?? -Infinity) >= Math.ceil(props.items.length / props.columns) - 2 &&
+        props.hasNextPage &&
+        !props.isFetching &&
+        !props.error
+      )
+        void props.fetchNextPage();
+    },
+  );
   return (
-    <div style={{ height: virtual.getTotalSize(), position: "relative" }}>
-      {rows.map((row) => (
-        <div
-          key={row.key}
-          className="virtual-card-row"
-          style={{
-            transform: `translateY(${row.start}px)`,
-            gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
-          }}
-        >
-          {items.slice(row.index * columns, (row.index + 1) * columns).map((work) => (
-            <Fragment key={work.id}>{renderItem(work)}</Fragment>
-          ))}
-        </div>
-      ))}
+    <div style={{ height: `${virtual.height()}px`, position: "relative" }}>
+      <For each={rows()}>
+        {(row) => (
+          <div
+            class="virtual-card-row"
+            style={{
+              transform: `translateY(${row.start}px)`,
+              "grid-template-columns": `repeat(${props.columns}, minmax(0, 1fr))`,
+            }}
+          >
+            {props.items
+              .slice(row.index * props.columns, (row.index + 1) * props.columns)
+              .map((work) => props.renderItem(work))}
+          </div>
+        )}
+      </For>
     </div>
   );
 }
 
-export function VirtualContinuousPages({
-  pages,
-  index,
-  setIndex,
-  zoom,
-  pointerDown,
-  pointerUp,
-  pointerCancel,
-  container,
-  width,
-  renderPage,
-}: {
+export function VirtualContinuousPages(props: {
   pages: Page[];
   index: number;
   setIndex: (index: number) => void;
   zoom: number;
-  pointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
-  pointerUp: (event: ReactPointerEvent<HTMLDivElement>) => void;
+  pointerDown: (event: PointerEvent) => void;
+  pointerUp: (event: PointerEvent) => void;
   pointerCancel: () => void;
-  container: RefObject<HTMLDivElement | null>;
+  container: Container;
   width: number;
-  renderPage: (page: Page) => ReactNode;
+  renderPage: (page: Page) => JSX.Element;
 }) {
-  // TanStack Virtual exposes mutable methods that React Compiler cannot safely memoize.
-  "use no memo";
   const { t } = useTranslation();
-  const programmatic = useRef(false),
-    lastReported = useRef(index);
-  const virtual = useVirtualizer({
-    count: pages.length,
-    getScrollElement: () => container.current,
-    estimateSize: (i) => {
-      const page = pages[i];
+  let programmatic = false,
+    lastReported = props.index;
+  const virtual = windowRows(
+    props.container,
+    () => props.pages.length,
+    (i) => {
+      const page = props.pages[i];
       return Math.max(
-        window.innerHeight * 0.35,
-        page?.width && page.height ? (width * zoom * page.height) / page.width + 16 : width * 1.4,
+        window.innerHeight * 0.35 + 16,
+        page?.width && page.height
+          ? (props.width * props.zoom * page.height) / page.width + 16
+          : props.width * 1.4,
       );
     },
-    overscan: 1,
-    getItemKey: (i) => {
-      const page = pages[i];
-      return page ? page.entry_id || page.ordinal : i;
-    },
-  });
-  const scrollToCurrentIndex = useEffectEvent(() => {
-    virtual.scrollToIndex(index, { align: "start" });
-  });
-  useLayoutEffect(() => {
+  );
+  const scrollToCurrentIndex = () => {
+    virtual.scrollToIndex(props.index);
+  };
+  onSettled(() => {
     scrollToCurrentIndex();
-  }, []);
-  useEffect(() => {
-    if (lastReported.current !== index) {
-      programmatic.current = true;
-      scrollToCurrentIndex();
-      lastReported.current = index;
-      requestAnimationFrame(() => {
-        programmatic.current = false;
-      });
-    }
-  }, [index]);
-  const rows = virtual.getVirtualItems();
+  });
+  createEffect(
+    () => [props.index],
+    () => {
+      if (lastReported !== props.index) {
+        programmatic = true;
+        scrollToCurrentIndex();
+        lastReported = props.index;
+        requestAnimationFrame(() => {
+          programmatic = false;
+        });
+      }
+    },
+  );
+  const rows = virtual.rows;
   function scroll() {
-    if (programmatic.current) return;
-    const element = container.current;
+    if (programmatic) return;
+    const element = props.container.current;
     if (!element) return;
     const offset = element.scrollTop;
-    const current = rows.find((row) => row.end > offset + 30);
-    if (current && current.index !== lastReported.current) {
-      lastReported.current = current.index;
-      setIndex(current.index);
+    const current = virtual.firstAt(offset + 30);
+    if (current < props.pages.length && current !== lastReported) {
+      lastReported = current;
+      props.setIndex(current);
     }
   }
   return (
     <div
-      className="continuous-surface"
-      ref={container}
+      class="continuous-surface"
+      ref={(el) => {
+        props.container.current = el;
+      }}
       onScroll={scroll}
-      onPointerDown={pointerDown}
-      onPointerUp={pointerUp}
-      onPointerCancel={pointerCancel}
-      onLostPointerCapture={pointerCancel}
-      tabIndex={0}
+      onPointerDown={props.pointerDown}
+      onPointerUp={props.pointerUp}
+      onPointerCancel={props.pointerCancel}
+      onLostPointerCapture={props.pointerCancel}
+      tabindex={0}
       aria-label={t("reader.continuousReadingSurface")}
     >
       <div
         style={{
-          height: virtual.getTotalSize(),
+          height: `${virtual.height()}px`,
           position: "relative",
-          width: `${zoom * 100}%`,
+          width: `${props.zoom * 100}%`,
         }}
       >
-        {rows.map((row) => {
-          const page = pages[row.index];
-          return (
-            <div
-              key={row.key}
-              data-index={row.index}
-              ref={virtual.measureElement}
-              className="continuous-page"
-              style={{ transform: `translateY(${row.start}px)` }}
-            >
-              {page ? renderPage(page) : null}
-              <span className="page-number">{row.index + 1}</span>
-            </div>
-          );
-        })}
+        <For each={rows()}>
+          {(row) => {
+            const page = props.pages[row.index];
+            return (
+              <div
+                data-index={row.index}
+                class="continuous-page"
+                style={{ transform: `translateY(${row.start}px)` }}
+              >
+                {page ? props.renderPage(page) : null}
+                <span class="page-number">{row.index + 1}</span>
+              </div>
+            );
+          }}
+        </For>
       </div>
     </div>
   );
 }
 
-export function VirtualPageOverview({
-  pages,
-  index,
-  renderPage,
-}: {
+export function VirtualPageOverview(props: {
   pages: Page[];
   index: number;
-  renderPage: (page: Page, index: number) => ReactNode;
+  renderPage: (page: Page, index: number) => JSX.Element;
 }) {
-  "use no memo";
-  const container = useRef<HTMLDivElement>(null);
-  const [columns, setColumns] = React.useState(2);
-  useLayoutEffect(() => {
+  const container: Container = { current: null };
+  const [columns, setColumns] = createSignal(2);
+  onSettled(() => {
     const element = container.current;
     if (!element) return;
     const observer = new ResizeObserver(() =>
@@ -201,35 +225,41 @@ export function VirtualPageOverview({
     );
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
-  const virtual = useVirtualizer({
-    count: Math.ceil(pages.length / columns),
-    getScrollElement: () => container.current,
-    estimateSize: () => 260,
-    overscan: 1,
   });
-  useLayoutEffect(() => {
-    virtual.scrollToIndex(Math.floor(index / columns), { align: "center" });
-  }, [columns, index, virtual]);
+  const virtual = windowRows(
+    container,
+    () => Math.ceil(props.pages.length / columns()),
+    () => 260,
+  );
+  createEffect(
+    () => [columns(), props.index, virtual],
+    () => {
+      virtual.scrollToIndex(Math.floor(props.index / columns()), true);
+    },
+  );
   return (
-    <div ref={container} className="overview-scroll">
-      <div style={{ height: virtual.getTotalSize(), position: "relative" }}>
-        {virtual.getVirtualItems().map((row) => (
-          <div
-            key={row.key}
-            className="overview-row"
-            style={{
-              transform: `translateY(${row.start}px)`,
-              gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
-            }}
-          >
-            {pages.slice(row.index * columns, (row.index + 1) * columns).map((page, offset) => (
-              <Fragment key={page.entry_id}>
-                {renderPage(page, row.index * columns + offset)}
-              </Fragment>
-            ))}
-          </div>
-        ))}
+    <div
+      ref={(el) => {
+        container.current = el;
+      }}
+      class="overview-scroll"
+    >
+      <div style={{ height: `${virtual.height()}px`, position: "relative" }}>
+        <For each={virtual.rows()}>
+          {(row) => (
+            <div
+              class="overview-row"
+              style={{
+                transform: `translateY(${row.start}px)`,
+                "grid-template-columns": `repeat(${columns()}, minmax(0, 1fr))`,
+              }}
+            >
+              {props.pages
+                .slice(row.index * columns(), (row.index + 1) * columns())
+                .map((page, offset) => props.renderPage(page, row.index * columns() + offset))}
+            </div>
+          )}
+        </For>
       </div>
     </div>
   );

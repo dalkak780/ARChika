@@ -1,10 +1,11 @@
+import { createSignal } from "solid-js";
+import { render } from "@solidjs/web";
 import i18n, { applyLanguage } from "./i18n.ts";
-import { useTranslation } from "react-i18next";
+import { useTranslation } from "./i18n.ts";
 import type { LibrarySearch } from "./types.ts";
-import type { SearchSchemaInput } from "@tanstack/react-router";
-import React, { useState } from "react";
-import { createRoot } from "react-dom/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { SearchSchemaInput } from "@tanstack/solid-router";
+
+import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
 import {
   createRootRoute,
   createRoute,
@@ -13,7 +14,7 @@ import {
   Outlet,
   Link,
   useRouterState,
-} from "@tanstack/react-router";
+} from "@tanstack/solid-router";
 import { Auth, useAuth, ErrorNotice, APIError, ChangePassword, useAction } from "./api.tsx";
 import Library from "./library.tsx";
 import Reader from "./reader.tsx";
@@ -33,26 +34,26 @@ const queryClient = new QueryClient({
 function Shell() {
   const { t } = useTranslation();
   const { user, logout } = useAuth();
-  const [error, setError] = useState<unknown>(null);
+  const [error, setError] = createSignal<unknown>(null);
   const reader = useRouterState({
     select: (state) => state.location.pathname.startsWith("/read/"),
   });
   return (
     <>
-      <a href="#main" className="skip-link">
+      <a href="#main" class="skip-link">
         {t("nav.skipToContent")}
       </a>
-      {!reader && (
-        <header className="site-header">
-          <Link to="/" className="brand">
+      {!reader() && (
+        <header class="site-header">
+          <Link to="/" class="brand">
             ARChika<span>.</span>
           </Link>
           <nav aria-label={t("nav.main")}>
             <Link to="/">{t("nav.library")}</Link>
             {user.admin && (
               <Link to="/admin" aria-label={t("nav.administration")}>
-                <span className="wide-only">{t("nav.administration")}</span>
-                <span className="narrow-only">{t("nav.admin")}</span>
+                <span class="wide-only">{t("nav.administration")}</span>
+                <span class="narrow-only">{t("nav.admin")}</span>
               </Link>
             )}
             <Link to="/account">{user.name}</Link>
@@ -60,7 +61,7 @@ function Shell() {
           </nav>
         </header>
       )}
-      <ErrorNotice error={error} />
+      <ErrorNotice error={error()} />
       <Outlet />
     </>
   );
@@ -83,11 +84,11 @@ function NotFound() {
     </main>
   );
 }
-function RouteError({ error }: { error: unknown }) {
+function RouteError(props: { error: unknown }) {
   const { t } = useTranslation();
   return (
     <main>
-      <ErrorNotice error={error} />
+      <ErrorNotice error={props.error} />
       <a href="/">{t("nav.library")}</a>
     </main>
   );
@@ -144,19 +145,19 @@ function Account() {
   const { t } = useTranslation();
   const { user } = useAuth();
   const action = useAction();
-  const [language, setLanguage] = useState(user.preferences?.language ?? "");
+  const [language, setLanguage] = createSignal(user.preferences?.language ?? "");
   return (
-    <main id="main" className="account">
+    <main id="main" class="account">
       <h1>{t("nav.account")}</h1>
-      <section className="panel">
+      <section class="panel">
         <h2>{t("account.language")}</h2>
-        <label htmlFor="language">{t("account.language")}</label>
+        <label for="language">{t("account.language")}</label>
         <select
           id="language"
           name="language"
-          value={language}
+          value={language()}
           disabled={action.isPending}
-          onChange={(event) => {
+          onInput={(event) => {
             const value = event.target.value;
             setLanguage(value);
             applyLanguage(value);
@@ -178,9 +179,9 @@ function Account() {
         {action.isPending && <p role="status">{t("auth.saving")}</p>}
         <ErrorNotice error={action.error} />
       </section>
-      <section className="panel">
+      <section class="panel">
         <h2>{t("nav.changePassword")}</h2>
-        <p className="muted">{t("nav.updateThePasswordForYourAccount")}</p>
+        <p class="muted">{t("nav.updateThePasswordForYourAccount")}</p>
         <ChangePassword />
       </section>
     </main>
@@ -191,17 +192,18 @@ const router = createRouter({
   routeTree: root.addChildren([library, reader, admin, account]),
   defaultPreload: false,
 });
-declare module "@tanstack/react-router" {
+declare module "@tanstack/solid-router" {
   interface Register {
     router: typeof router;
   }
 }
 const container = document.getElementById("root");
 if (!container) throw new Error(i18n.t("nav.rootElementMissing"));
-createRoot(container).render(
-  <React.StrictMode>
+render(
+  () => (
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
     </QueryClientProvider>
-  </React.StrictMode>,
+  ),
+  container,
 );

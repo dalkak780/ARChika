@@ -1,5 +1,5 @@
 import i18n, { type TFunction } from "i18next";
-import { initReactI18next } from "react-i18next";
+import { createSignal } from "solid-js";
 import { en } from "./locales/en.ts";
 import { ko } from "./locales/ko.ts";
 
@@ -39,12 +39,23 @@ export function applyLanguage(preference?: string) {
   }
   void i18n.changeLanguage(language);
 }
+const [language, setLanguage] = createSignal("");
+const t: TFunction = new Proxy(i18n.t, {
+  apply(fn, receiver, args) {
+    language();
+    return Reflect.apply(fn, receiver, args);
+  },
+});
+export function useTranslation() {
+  return { t, i18n };
+}
 function syncLanguage(language: string) {
+  setLanguage(language);
   if (typeof document !== "undefined")
     document.documentElement.lang = language === "ko" ? "ko" : "en";
 }
 i18n.on("languageChanged", syncLanguage);
-void i18n.use(initReactI18next).init({
+void i18n.init({
   resources: { en: { translation: en }, ko: { translation: ko } },
   lng: resolveLanguage(undefined, storedLanguage(), browserLanguages()),
   fallbackLng: "en",

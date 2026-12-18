@@ -2,8 +2,8 @@ minimumReleaseAge: 1440
 allowBuilds:
   esbuild: true
 catalog:
-  vite: npm:@voidzero-dev/vite-plus-core@1.4.0
-  vite-plus: 1.4.0
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.4000
+  vite-plus: 1.11.0
 overrides:
   vite@*: "catalog:"
 peerDependencyRules:
@@ -12,6 +12,10 @@ peerDependencyRules:
   allowedVersions:
     vite: "*"
 minimumReleaseAgeExclude:
+  - typescript@7.1.2
+  - "@typescript/*@7.1.2"
+  - playwright@1.66.1
+  - playwright-core@1.66.1
   - vite-plus
   - "@voidzero-dev/*"
   - oxlint
