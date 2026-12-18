@@ -22,9 +22,27 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 FROM backend AS verification
 RUN apt-get update && apt-get install -y --no-install-recommends strace time 7zip libvips-tools libheif-plugin-aomenc libheif-plugin-dav1d && rm -rf /var/lib/apt/lists/*
 
-# Runtime image: only the binary and shared libraries, no toolchains, headers or node_modules.
-FROM debian:trixie-slim AS runtime
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libvips42t64 libheif-plugin-dav1d && rm -rf /var/lib/apt/lists/*
+FROM gcr.io/distroless/cc-debian13 AS distroless
+FROM debian:trixie-slim AS codecs
+RUN apt-get update && apt-get install -y --no-install-recommends libvips42t64 libheif-plugin-dav1d && rm -rf /var/lib/apt/lists/*
+# libvips loads codecs at runtime, so inspecting the executable alone misses their dependencies.
+RUN --mount=from=distroless,target=/base <<'EOF'
+set -eu
+lib=$(echo /usr/lib/*-linux-gnu)
+mkdir -p /runtime"$lib"
+cp -a --parents "$lib"/vips-modules-* "$lib"/libheif "$lib"/ImageMagick-* "$lib"/gdk-pixbuf-* \
+    /etc/ImageMagick-* /usr/share/ImageMagick-* /etc/fonts /usr/share/fontconfig /usr/share/fonts \
+    /usr/share/doc /usr/share/common-licenses /runtime
+find /runtime -name '*.so' -exec ldd {} + > /deps
+if grep 'not found' /deps; then exit 1; fi
+awk '$3 ~ /^\// {print $3}' /deps | sort -u | while read -r path; do
+    name=${path##*/}
+    if [ ! -e "/base$lib/$name" ]; then cp -L "$path" "/runtime$lib/$name"; fi
+done
+EOF
+
+FROM distroless AS runtime
+COPY --from=codecs /runtime/ /
 COPY --from=backend /archika /usr/local/bin/archika
 COPY LICENSE NOTICE THIRD_PARTY_NOTICES.txt /usr/share/doc/archika/
 USER 1000:1000

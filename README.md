@@ -221,6 +221,8 @@ Import a file for one work from the Metadata page, or let the local provider rea
 
 Plugins are executables that an administrator places in `plugin_directory` and explicitly trusts in the UI. Each lookup starts a new process, which exits when the lookup is done.
 
+The Distroless Debian 13 runtime has no shell or package manager. Use a self-contained Linux executable for the container's architecture. Scripts that require `/bin/sh` won't run.
+
 > **Plugins are not sandboxed.** A plugin runs with the same filesystem and network access as ARChika. Only install plugins you trust, or isolate them with OS or container restrictions.
 
 The manifest declares `id`, `name`, `version`, `protocol_version: 1`, `capabilities: ["metadata"]`, the exact `hosts` it may contact, requested `permissions`, and a `config_schema`. The schema supports object properties of type string, boolean, number and integer, with `required`, `enum`, numeric bounds and string length. Other JSON Schema keywords are rejected. Protocol v1 only runs the `metadata` capability.
