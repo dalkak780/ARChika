@@ -257,8 +257,40 @@ try {
   pass("search, controlled select, favorite mutation and cache refresh");
   await capture("desktop-library");
 
+  const nextImage = Promise.withResolvers();
+  await page.route(
+    /\/api\/works\/[^/]+\/pages\/1(?:\?|$)/,
+    async (route) => {
+      await nextImage.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
   await page.locator(".work-link").click();
   await imagesReady();
+  const slot = await page.locator(".spread img").elementHandle();
+  const firstSrc = await slot.getAttribute("src");
+  try {
+    await page.getByRole("button", { name: "Next page", exact: true }).click();
+    await visible(page.locator('.spread .reader-image[aria-busy="true"]'));
+    assert.ok(
+      await slot.evaluate((img) => img.isConnected && img.complete && img.naturalWidth > 0),
+    );
+    assert.equal(await slot.getAttribute("src"), firstSrc);
+  } finally {
+    nextImage.resolve();
+  }
+  await visible(page.locator('.spread img[alt="Page 2"]'));
+  await imagesReady();
+  assert.equal(await slot.evaluate((img) => img.isConnected), true);
+  assert.notEqual(await slot.getAttribute("src"), firstSrc);
+  await page.getByRole("button", { name: "Previous page", exact: true }).click();
+  await visible(page.locator('.spread img[alt="Page 1"]'));
+  await imagesReady();
+  assert.equal(await slot.evaluate((img) => img.isConnected), true);
+  assert.equal(await slot.getAttribute("src"), firstSrc);
+  await slot.dispose();
+  pass("next and previous keep the displayed image mounted until its replacement is ready");
   await page.getByRole("button", { name: "Reader options (O)", exact: true }).click();
   const preferenceSaved = page.waitForResponse(
     (r) => r.url().endsWith("/api/preferences") && r.ok(),
@@ -269,6 +301,7 @@ try {
   await imagesReady();
   await page.getByRole("button", { name: "Next page", exact: true }).click();
   await page.waitForURL((url) => url.searchParams.get("page") === "3");
+  await visible(page.locator('.spread img[alt="Page 3"]'));
   await imagesReady();
   assert.equal(await page.locator(".reader-image img").count(), 1);
   await preferenceSaved;

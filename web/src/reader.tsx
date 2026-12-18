@@ -1,4 +1,4 @@
-import { createSignal, createEffect, createMemo, onSettled, Show } from "solid-js";
+import { createSignal, createEffect, createMemo, onSettled, For, Show } from "solid-js";
 import i18n from "./i18n.ts";
 import { useTranslation } from "./i18n.ts";
 
@@ -222,15 +222,15 @@ function PageImage(props: PageImageProps) {
         </div>
       ) : (
         <>
-          <Show keyed when={image()}>
+          <Show when={image()}>
             {(value) => (
               <>
                 <img
-                  src={value.image.url}
-                  alt={t("reader.pageNumber", { page: value.page.ordinal + 1 })}
+                  src={value().image.url}
+                  alt={t("reader.pageNumber", { page: value().page.ordinal + 1 })}
                   draggable="false"
                 />
-                {value.image.fallback && (
+                {value().image.fallback && (
                   <figcaption>
                     {t("reader.stillFrameCompatibilityRepresentationAnimationIsNotPreserved")}
                   </figcaption>
@@ -360,6 +360,10 @@ function WorkReader(props: { workId: string }) {
     Math.max(0, Math.min(index(), Math.max(0, pages().length - 1))),
   );
   const shown = createMemo(() => visiblePages(pages(), pageIndex(), layout()));
+  const spread = createMemo(() => {
+    const indices = visiblePages(pages(), pageIndex(), layout(), readingDirection());
+    return indices.map((i) => pages()[i]).filter((page) => page !== undefined);
+  });
   createEffect(
     () => [pageIndex(), resize()],
     () => {
@@ -1005,18 +1009,18 @@ function WorkReader(props: { workId: string }) {
               onLostPointerCapture={pointerCancel}
             >
               <div class={`spread ${shown().length === 2 ? "two" : ""}`} style={zoomStyle()}>
-                {visiblePages(pages(), pageIndex(), layout(), readingDirection()).map((i) => {
-                  const page = pages()[i];
-                  return page ? (
+                {/* Keep each screen slot mounted while its next page decodes. */}
+                <For each={spread()} keyed={false}>
+                  {(page) => (
                     <PageImage
                       workId={workId}
-                      page={page}
+                      page={page()}
                       width={resize()}
                       onDimensions={dimensionsLoaded}
-                      onLoaded={() => pageLoaded(page)}
+                      onLoaded={() => pageLoaded(page())}
                     />
-                  ) : null;
-                })}
+                  )}
+                </For>
               </div>
               {layout() === "spread" &&
                 known(pages()[pageIndex()]) &&
