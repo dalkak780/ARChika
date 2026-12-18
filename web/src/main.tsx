@@ -1,86 +1,54 @@
-import { createSignal } from "solid-js";
+import { createSignal, Errored } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { render } from "@solidjs/web";
 import i18n, { applyLanguage } from "./i18n.ts";
 import { useTranslation } from "./i18n.ts";
-import type { LibrarySearch } from "./types.ts";
-import type { SearchSchemaInput } from "@tanstack/solid-router";
-
-import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
-import {
-  createRootRoute,
-  createRoute,
-  createRouter,
-  RouterProvider,
-  Outlet,
-  Link,
-  useRouterState,
-} from "@tanstack/solid-router";
-import { Auth, useAuth, ErrorNotice, APIError, ChangePassword, useAction } from "./api.tsx";
+import { createRouter, useLocation } from "@solidjs/router";
+import { Auth, useAuth, ErrorNotice, ChangePassword, useAction } from "./api.tsx";
 import Library from "./library.tsx";
 import Reader from "./reader.tsx";
 import Admin from "./admin.tsx";
 import "./style.css";
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 30_000,
-      gcTime: 10 * 60_000,
-      retry: (count, error) => error instanceof APIError && error.status >= 500 && count < 1,
-      refetchOnWindowFocus: false,
-    },
-  },
-});
-function Shell() {
+function Shell(props: { children: JSX.Element }) {
   const { t } = useTranslation();
   const { user, logout } = useAuth();
   const [error, setError] = createSignal<unknown>(null);
-  const reader = useRouterState({
-    select: (state) => state.location.pathname.startsWith("/read/"),
-  });
+  const location = useLocation();
   return (
     <>
       <a href="#main" class="skip-link">
         {t("nav.skipToContent")}
       </a>
-      {!reader() && (
+      {!location.pathname.startsWith("/read/") && (
         <header class="site-header">
-          <Link to="/" class="brand">
+          <a href="/" class="brand">
             ARChika<span>.</span>
-          </Link>
+          </a>
           <nav aria-label={t("nav.main")}>
-            <Link to="/">{t("nav.library")}</Link>
+            <a href="/">{t("nav.library")}</a>
             {user.admin && (
-              <Link to="/admin" aria-label={t("nav.administration")}>
+              <a href="/admin" aria-label={t("nav.administration")}>
                 <span class="wide-only">{t("nav.administration")}</span>
                 <span class="narrow-only">{t("nav.admin")}</span>
-              </Link>
+              </a>
             )}
-            <Link to="/account">{user.name}</Link>
+            <a href="/account">{user.name}</a>
             <button onClick={() => logout().catch(setError)}>{t("nav.signOut")}</button>
           </nav>
         </header>
       )}
       <ErrorNotice error={error()} />
-      <Outlet />
+      {props.children}
     </>
   );
 }
-const root = createRootRoute({
-  component: () => (
-    <Auth>
-      <Shell />
-    </Auth>
-  ),
-  notFoundComponent: NotFound,
-  errorComponent: RouteError,
-});
 function NotFound() {
   const { t } = useTranslation();
   return (
     <main id="main">
       <h1>{t("nav.notFound")}</h1>
-      <Link to="/">{t("nav.returnToLibrary")}</Link>
+      <a href="/">{t("nav.returnToLibrary")}</a>
     </main>
   );
 }
@@ -93,54 +61,6 @@ function RouteError(props: { error: unknown }) {
     </main>
   );
 }
-const searchText = (value: unknown) => String(value);
-const positive = (value: unknown, fallback: number, max = 1_000_000) =>
-  Math.max(1, Math.min(max, Math.floor(Number(value) || fallback)));
-const library = createRoute({
-  getParentRoute: () => root,
-  path: "/",
-  validateSearch: (search: Partial<Record<keyof LibrarySearch, unknown>> & SearchSchemaInput) => ({
-    browse: search.browse === "folders" ? "folders" : "all",
-    folder: typeof search.folder === "string" ? search.folder.replace(/^\/+|\/+$/g, "") : "",
-    q: searchText(search.q || ""),
-    sort:
-      typeof search.sort === "string" && ["recent", "title", "mtime"].includes(search.sort)
-        ? search.sort
-        : "recent",
-    direction: search.direction === "asc" ? "asc" : "desc",
-    page: positive(search.page, 1),
-    limit: [20, 40, 80, 100].includes(Number(search.limit)) ? Number(search.limit) : 40,
-    root: searchText(search.root || ""),
-    view: search.view === "infinite" ? "infinite" : "pages",
-  }),
-  component: Library,
-});
-const reader = createRoute({
-  getParentRoute: () => root,
-  path: "/read/$workId",
-  validateSearch: (search: { page?: unknown; immersive?: unknown } & SearchSchemaInput) => ({
-    page: positive(search.page, 1),
-    immersive: search.immersive === true || search.immersive === "true",
-  }),
-  component: Reader,
-});
-const admin = createRoute({
-  getParentRoute: () => root,
-  path: "/admin",
-  validateSearch: (search: { tab?: unknown } & SearchSchemaInput) => ({
-    tab:
-      typeof search.tab === "string" &&
-      ["roots", "users", "jobs", "offline", "providers", "plugins", "audit"].includes(search.tab)
-        ? search.tab
-        : "roots",
-  }),
-  component: Admin,
-});
-const account = createRoute({
-  getParentRoute: () => root,
-  path: "/account",
-  component: Account,
-});
 function Account() {
   const { t } = useTranslation();
   const { user } = useAuth();
@@ -188,22 +108,28 @@ function Account() {
   );
 }
 
-const router = createRouter({
-  routeTree: root.addChildren([library, reader, admin, account]),
-  defaultPreload: false,
+const Router = createRouter({
+  routes: [
+    { path: "/", component: Library },
+    { path: "/read/:workId", component: Reader },
+    { path: "/admin", component: Admin },
+    { path: "/account", component: Account },
+    { path: "*404", component: NotFound },
+  ],
 });
-declare module "@tanstack/solid-router" {
-  interface Register {
-    router: typeof router;
-  }
-}
 const container = document.getElementById("root");
 if (!container) throw new Error(i18n.t("nav.rootElementMissing"));
 render(
   () => (
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>
+    <Router>
+      {(props) => (
+        <Errored fallback={(error) => <RouteError error={error()} />}>
+          <Auth>
+            <Shell>{props.children}</Shell>
+          </Auth>
+        </Errored>
+      )}
+    </Router>
   ),
   container,
 );

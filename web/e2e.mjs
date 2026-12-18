@@ -190,12 +190,62 @@ try {
   await page.waitForFunction(
     () => document.querySelectorAll(".infinite-list .work-card").length === 2,
   );
+  // Simulate a generation change, then six pages without scanning hundreds of archives.
+  const windowURL = "**/api/works?q=window-test&*";
+  let stale = true;
+  const fixtureThumb = "**/api/works/fixture-*/thumbnail";
+  await page.route(fixtureThumb, (route) => route.fulfill({ status: 204 }));
+  await page.route(windowURL, async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const number = Number(params.get("page"));
+    if (stale && params.has("cursor")) {
+      stale = false;
+      return route.fulfill({ status: 409, json: { error: { code: "cursor_stale" } } });
+    }
+    const items = Array.from({ length: 40 }, (_, i) => ({
+      id: `fixture-${number}-${i}`,
+      title: `${stale ? "old" : "new"} page ${number} item ${i}`,
+      cover_unresolved: true,
+    }));
+    await route.fulfill({
+      json: {
+        items,
+        total: 240,
+        page: number,
+        limit: 40,
+        generation: stale ? "a" : "b",
+        next_cursor: number < 6 ? String(number) : "",
+      },
+    });
+  });
+  await search("window-test");
+  const more = page.getByRole("button", { name: "Load more", exact: true });
+  await more.click();
+  await visible(page.getByText("new page 1 item 0", { exact: true }));
+  for (let next = 2; next <= 6; next++) await more.click();
+  const earlier = page.getByRole("button", { name: "Load earlier results" });
+  await visible(page.getByText("new page 2 item 0", { exact: true }));
+  await earlier.click();
+  await visible(page.getByText("new page 1 item 39", { exact: true }));
+  await page.locator(".infinite-list").evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await visible(page.getByText("new page 1 item 0", { exact: true }));
+  await page.unroute(windowURL);
+  await page.unroute(fixtureThumb);
+  pass("stale cursor recovery, five-page eviction and previous-page loading");
+  await search("");
   await page.getByRole("button", { name: "Pages", exact: true }).click();
   await page.waitForFunction(() => document.querySelectorAll(".card-grid .work-card").length === 2);
   pass("virtual library and return to numbered pages");
 
+  await page.goto(`${baseURL}/?page=10001`);
+  await visible(page.getByRole("alert").filter({ hasText: "invalid_page" }));
+
   await search("Artist");
   await page.waitForFunction(() => document.querySelectorAll(".work-card").length === 1);
+  assert.equal(await page.getByRole("alert").count(), 0);
+  pass("query failure and recovery on valid navigation");
   await page.getByRole("button", { name: "Add favorite: Artist Book", exact: true }).click();
   await visible(page.getByRole("button", { name: "Remove favorite: Artist Book", exact: true }));
   await search("favorite:true");
@@ -210,6 +260,9 @@ try {
   await page.locator(".work-link").click();
   await imagesReady();
   await page.getByRole("button", { name: "Reader options (O)", exact: true }).click();
+  const preferenceSaved = page.waitForResponse(
+    (r) => r.url().endsWith("/api/preferences") && r.ok(),
+  );
   await page.getByLabel(/^Layout/).selectOption("spread");
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.waitForFunction(() => document.querySelectorAll(".reader-image img").length === 2);
@@ -218,6 +271,7 @@ try {
   await page.waitForURL((url) => url.searchParams.get("page") === "3");
   await imagesReady();
   assert.equal(await page.locator(".reader-image img").count(), 1);
+  await preferenceSaved;
   pass("reader images, saved spread preference, wide-page boundary");
   await capture("desktop-reader-wide");
 

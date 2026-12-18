@@ -5,7 +5,7 @@ import { useTranslation } from "./i18n.ts";
 import type { Page, WorkDetail, LibrarySearch } from "./types.ts";
 import type { Dimensions, GesturePoint, NavigationAction } from "./navigation.ts";
 
-import { getRouteApi, useNavigate, useLocation, useRouter } from "@tanstack/solid-router";
+import { useParams, useNavigate, useSearchParams } from "@solidjs/router";
 import { VirtualContinuousPages, VirtualPageOverview } from "./virtual.tsx";
 import { trimOldest } from "./lru.ts";
 import { useAPI, useAction, useAuth, api, encoded, ErrorNotice } from "./api.tsx";
@@ -21,7 +21,7 @@ import {
 import { thumbnailURL } from "./images.ts";
 import { pageCache, pageKey } from "./page-cache.ts";
 import type { CachedPage } from "./page-cache.ts";
-import { libraryOrigins } from "./library.tsx";
+import { libraryOrigins, libraryURL, readerURL } from "./library.tsx";
 import { WorkMetadata } from "./admin.tsx";
 import { IconButton } from "./icons.tsx";
 import { ReaderPanel, PageThumbnail, PageIndicator } from "./reader-panels.tsx";
@@ -60,7 +60,7 @@ interface ContinuousReaderProps {
   pointerUp: (event: PointerEvent) => void;
   pointerCancel: () => void;
 }
-const route = getRouteApi("/read/$workId");
+
 function isBrowserFullscreen() {
   return !!document.fullscreenElement || window.matchMedia("(display-mode: fullscreen)").matches;
 }
@@ -245,9 +245,9 @@ function PageImage(props: PageImageProps) {
   );
 }
 export default function Reader() {
-  const params = route.useParams();
+  const params = useParams();
   return (
-    <Show when={params().workId} keyed>
+    <Show when={params.workId} keyed>
       {(id) => <WorkReader workId={id} />}
     </Show>
   );
@@ -255,10 +255,8 @@ export default function Reader() {
 function WorkReader(props: { workId: string }) {
   const { t, i18n } = useTranslation();
   const workId = props.workId,
-    search = route.useSearch(),
-    searchStr = useLocation({ select: (location) => location.searchStr }),
-    navigate = useNavigate({ from: "/read/$workId" }),
-    router = useRouter();
+    [search, setSearch] = useSearchParams(),
+    navigate = useNavigate();
   const { user } = useAuth(),
     action = useAction();
   const preferenceAction = useAction();
@@ -271,14 +269,13 @@ function WorkReader(props: { workId: string }) {
     ...(origin.browse === "folders" && origin.root ? { folder: origin.folder } : {}),
   }).toString();
   const neighbors = useAPI<{ previous: Neighbor | null; next: Neighbor | null }>(
-    ["neighbors", workId, neighborQuery],
     `/works/${encoded(workId)}/neighbors?${neighborQuery}`,
   );
-  const result = useAPI<WorkDetail>(["work", workId], `/works/${encoded(workId)}`, {
-    staleTime: 60_000,
-  });
+  const result = useAPI<WorkDetail>(`/works/${encoded(workId)}`);
   const urlPage = createMemo(() =>
-    new URLSearchParams(searchStr()).has("page") ? search().page : null,
+    search.page === undefined
+      ? null
+      : Math.max(1, Math.min(1_000_000, Math.floor(Number(search.page) || 1))),
   );
   const [index, setIndex] = createSignal(() =>
     urlPage() === null ? (positions.get(workId) ?? 0) : (urlPage() ?? 1) - 1,
@@ -375,11 +372,7 @@ function WorkReader(props: { workId: string }) {
       if (!count) return;
       positions.set(workId, index);
       trimOldest(positions, 64);
-      if (requested !== index + 1)
-        void navigate({
-          search: (old) => ({ ...old, page: index + 1 }),
-          replace: true,
-        });
+      if (requested !== index + 1) setSearch({ page: index + 1 }, { replace: true });
     },
   );
   createEffect(pageIndex, (index) => {
@@ -418,27 +411,21 @@ function WorkReader(props: { workId: string }) {
     setChrome(true);
     if (enteredImmersive) {
       enteredImmersive = false;
-      router.history.back();
-    } else
-      void navigate({
-        search: (old) => ({ ...old, immersive: false }),
-        replace: true,
-      });
+      history.back();
+    } else setSearch({ immersive: undefined }, { replace: true });
   }
   function immersive() {
-    if (search().immersive) return exitImmersive();
+    if (search.immersive === "true") return exitImmersive();
     enteredImmersive = true;
     setChrome(false);
-    void navigate({
-      search: (old) => ({ ...old, page: pageIndex() + 1, immersive: true }),
-    });
+    setSearch({ page: pageIndex() + 1, immersive: "true" }, { replace: false });
   }
   function jump(index: number) {
     resetCountdown();
     setIndex(index);
   }
   function backToLibrary() {
-    void navigate({ to: "/", search: origin });
+    navigate(libraryURL(origin));
   }
   function openWork(neighbor: Neighbor | null | undefined, resume = false) {
     if (!neighbor) return;
@@ -447,16 +434,12 @@ function WorkReader(props: { workId: string }) {
     setAuto(resume);
     resetCountdown();
     saveAutoNext(resume);
-    void navigate({
-      to: "/read/$workId",
-      params: { workId: neighbor.id },
-      search: { page: 1, immersive: search().immersive },
-    });
+    navigate(readerURL(neighbor.id, search.immersive === "true"));
   }
   const onKey = (event: KeyboardEvent) => {
     if (overlay() || metadata()) return;
     if (event.key === "Escape" && !ignoresKeys(event.target)) {
-      if (search().immersive) exitImmersive();
+      if (search.immersive === "true") exitImmersive();
       else setChrome(true);
       return;
     }
@@ -641,7 +624,7 @@ function WorkReader(props: { workId: string }) {
   });
   async function fullscreen() {
     if (document.fullscreenElement) return document.exitFullscreen();
-    if (search().immersive) return exitImmersive();
+    if (search.immersive === "true") return exitImmersive();
     const element = surface;
     try {
       if (element?.requestFullscreen) return await element.requestFullscreen();
@@ -705,7 +688,7 @@ function WorkReader(props: { workId: string }) {
     );
     if (action) go(action);
   }
-  const fullscreenView = createMemo(() => browserFullscreen() || search().immersive);
+  const fullscreenView = createMemo(() => browserFullscreen() || search.immersive === "true");
   const zoomStyle = createMemo(() => ({ "--zoom": zoom() }));
   const work = createMemo(() => result.data?.work);
   const currentPage = createMemo(() => pages()[pageIndex()]);
@@ -722,7 +705,7 @@ function WorkReader(props: { workId: string }) {
       path: `/works/${encoded(workId)}/cover`,
       method: "PUT",
       body: { entry_id: entryId },
-      invalidate: [["work", workId], ["works"], ["works-infinite"]],
+      invalidate: ["/works"],
     });
   }
   const favorite = createMemo(() => work()?.favorite ?? false);
@@ -773,7 +756,7 @@ function WorkReader(props: { workId: string }) {
                 path: `/works/${encoded(workId)}/favorite`,
                 method: "PUT",
                 body: { favorite: !favorite() },
-                invalidate: [["work", workId], ["works"], ["works-infinite"]],
+                invalidate: ["/works"],
               })
             }
           />
@@ -990,7 +973,7 @@ function WorkReader(props: { workId: string }) {
           onClick={() =>
             action.mutate({
               path: `/works/${encoded(workId)}/retry`,
-              invalidate: [["work", workId], ["works"], ["works-infinite"]],
+              invalidate: ["/works"],
             })
           }
         >

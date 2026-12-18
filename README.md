@@ -79,7 +79,7 @@ Keep the SQLite data directory on a local filesystem; WAL mode doesn't work reli
 
 Requirements: Go 1.25.1+, Node.js 24.11+ and pnpm 12. Linux is the production target; macOS works for development.
 
-This experimental branch uses SolidJS 2 with the Solid 2 release candidates of TanStack Router and Query. Library rows, the continuous reader and page previews use Solid's keyed lists and browser scroll and resize events. Vite+ supplies the build, test, lint and formatting tools.
+This experimental branch uses SolidJS 2 and `@solidjs/router`. Router queries cache API reads, Solid actions handle writes, and infinite scrolling retains at most five pages. Library rows, the continuous reader and page previews use Solid's keyed lists and browser scroll and resize events. Vite+ supplies the build, test, lint and formatting tools.
 
 ```sh
 make build

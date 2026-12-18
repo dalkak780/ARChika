@@ -20,9 +20,9 @@ import type {
   OfflineActionResult,
 } from "./types.ts";
 
-import { Link, getRouteApi, useNavigate } from "@tanstack/solid-router";
+import { useSearchParams, useNavigate } from "@solidjs/router";
 import { useAuth, useAPI, useAction, encoded, ErrorNotice, Pending } from "./api.tsx";
-const route = getRouteApi("/admin");
+
 function providerName(provider: Provider, t: TFunction) {
   return provider.kind === "builtin" && provider.id === "local-json"
     ? t("admin.localJson")
@@ -251,12 +251,13 @@ function ConfirmButton(props: {
 export default function Admin() {
   const { t } = useTranslation();
   const { user } = useAuth(),
-    tab = route.useSearch({ select: (s) => s.tab });
+    [params] = useSearchParams();
+  const tab = () => adminTabs(t).find((item) => item.id === params.tab)?.id ?? "roots";
   if (!user.admin)
     return (
       <main id="main">
         <h1>{t("admin.administratorAccessRequired")}</h1>
-        <Link to="/">{t("nav.library")}</Link>
+        <a href="/">{t("nav.library")}</a>
       </main>
     );
   return (
@@ -270,14 +271,9 @@ export default function Admin() {
       </div>
       <nav class="tabs" aria-label={t("admin.administrationSections")}>
         {adminTabs(t).map(({ id: name, label }) => (
-          <Link
-            to="/admin"
-            search={{ tab: name }}
-            activeOptions={{ exact: true, includeSearch: true }}
-            class={tab() === name ? "selected" : ""}
-          >
+          <a href={`/admin?tab=${encoded(name)}`} class={tab() === name ? "selected" : ""}>
             {label}
-          </Link>
+          </a>
         ))}
       </nav>
       <p class="muted">{adminTabs(t).find((item) => item.id === tab())?.description}</p>
@@ -304,9 +300,9 @@ export default function Admin() {
 }
 function Roots() {
   const { t } = useTranslation();
-  const roots = useAPI<Root[]>(["roots"], "/roots"),
-    preview = useAPI<ConfigPreview>(["config-preview"], "/admin/config/preview"),
-    providers = useAPI<Providers>(["providers"], "/admin/providers");
+  const roots = useAPI<Root[]>("/roots"),
+    preview = useAPI<ConfigPreview>("/admin/config/preview"),
+    providers = useAPI<Providers>("/admin/providers");
   const action = useAction();
   return (
     <>
@@ -568,8 +564,8 @@ function RootEditor({ root, providers }: { root: Root; providers: Provider[] }) 
 }
 function Users() {
   const { t } = useTranslation();
-  const users = useAPI<AdminUser[]>(["users"], "/admin/users"),
-    roots = useAPI<Root[]>(["roots"], "/roots");
+  const users = useAPI<AdminUser[]>("/admin/users"),
+    roots = useAPI<Root[]>("/roots");
   return (
     <>
       <section class="panel">
@@ -698,9 +694,9 @@ const directJobTypes = new Set([
 ]);
 function Jobs() {
   const { t, i18n } = useTranslation();
-  const jobs = useAPI<Job[]>(["jobs"], "/admin/jobs", { refetchInterval: 3000 }),
-    roots = useAPI<Root[]>(["roots"], "/roots"),
-    providers = useAPI<Providers>(["providers"], "/admin/providers");
+  const jobs = useAPI<Job[]>("/admin/jobs", { refetchInterval: 3000 }),
+    roots = useAPI<Root[]>("/roots"),
+    providers = useAPI<Providers>("/admin/providers");
   const action = useAction(),
     [preview, setPreview] = createSignal<unknown>(null),
     [error, setError] = createSignal<unknown>(null);
@@ -922,7 +918,7 @@ function Offline() {
     return value && "eligible" in value ? value.eligible : undefined;
   };
   const { t, i18n } = useTranslation();
-  const offline = useAPI<OfflinePage>(["offline"], "/admin/offline"),
+  const offline = useAPI<OfflinePage>("/admin/offline"),
     action = useAction<OfflineActionResult>();
   const [selected, setSelected] = createSignal<string[]>([]),
     [preview, setPreview] = createSignal<OfflineActionResult | null>(null),
@@ -1076,7 +1072,7 @@ function Offline() {
 
 function Moves() {
   const { t } = useTranslation();
-  const moves = useAPI<Move[]>(["moves"], "/admin/moves"),
+  const moves = useAPI<Move[]>("/admin/moves"),
     action = useAction();
   return (
     <section class="panel">
@@ -1125,7 +1121,7 @@ function Moves() {
 }
 function Providers() {
   const { t } = useTranslation();
-  const providers = useAPI<Providers>(["providers"], "/admin/providers");
+  const providers = useAPI<Providers>("/admin/providers");
   return (
     <>
       <ErrorNotice error={providers.error} />
@@ -1250,7 +1246,7 @@ function ProviderEditor({ provider }: { provider: Provider }) {
 }
 function CrawlForm(props: { providers: Provider[]; workId?: string }) {
   const { t } = useTranslation();
-  const roots = useAPI<Root[]>(["roots"], "/roots"),
+  const roots = useAPI<Root[]>("/roots"),
     action = useAction(),
     [error, setError] = createSignal<unknown>(null),
     [result, setResult] = createSignal<unknown>(null);
@@ -1345,7 +1341,7 @@ function CrawlForm(props: { providers: Provider[]; workId?: string }) {
 }
 function Plugins() {
   const { t } = useTranslation();
-  const providers = useAPI<Providers>(["providers"], "/admin/providers"),
+  const providers = useAPI<Providers>("/admin/providers"),
     action = useAction(),
     [error, setError] = createSignal<unknown>(null);
   function submit(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
@@ -1469,7 +1465,7 @@ function PluginEditor({ plugin }: { plugin: Plugin }) {
 }
 function Audit() {
   const { t } = useTranslation();
-  const audit = useAPI<AuditRecord[]>(["audit"], "/admin/audit");
+  const audit = useAPI<AuditRecord[]>("/admin/audit");
   return (
     <section class="panel">
       <h2>{t("admin.recentAuditRecords")}</h2>
@@ -1483,8 +1479,8 @@ function Audit() {
 export function WorkMetadata({ workId }: { workId: string }) {
   const { t } = useTranslation();
   const { user } = useAuth(),
-    metadata = useAPI<Metadata>(["metadata", workId], `/works/${encoded(workId)}/metadata`);
-  const providers = useAPI<Providers>(["providers"], "/admin/providers", {
+    metadata = useAPI<Metadata>(`/works/${encoded(workId)}/metadata`);
+  const providers = useAPI<Providers>("/admin/providers", {
     enabled: !!user.admin,
   });
   const action = useAction(),
@@ -1635,7 +1631,7 @@ export function WorkMetadata({ workId }: { workId: string }) {
                   method: "DELETE",
                   body: { confirm: true },
                 },
-                { onSuccess: () => navigate({ to: "/" }) },
+                { onSuccess: () => navigate("/") },
               )
             }
           >
@@ -1652,9 +1648,7 @@ function SetupLink(props: { text: string; tab: string }) {
   return (
     <>
       {parts()[0]}
-      <Link to="/admin" search={{ tab: props.tab }}>
-        {parts()[1]}
-      </Link>
+      <a href={`/admin?tab=${encoded(props.tab)}`}>{parts()[1]}</a>
       {parts()[2]}
     </>
   );

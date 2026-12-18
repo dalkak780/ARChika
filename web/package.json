@@ -12,9 +12,8 @@
     "check": "vp check"
   },
   "dependencies": {
+    "@solidjs/router": "2.0.1",
     "@solidjs/web": "2.0.5",
-    "@tanstack/solid-query": "6.0.0-rc.6",
-    "@tanstack/solid-router": "2.0.0-rc.12",
     "i18next": "27.2.13",
     "solid-js": "2.0.5"
   },

@@ -1,6 +1,8 @@
 import type { JSX } from "@solidjs/web";
 import {
   onSettled,
+  action,
+  createOptimistic,
   createSignal,
   createEffect,
   createMemo,
@@ -10,15 +12,20 @@ import {
 import i18n, { applyLanguage, isErrorCode } from "./i18n.ts";
 import { useTranslation } from "./i18n.ts";
 
-import type { QueryClient, QueryKey, QueryOptions } from "@tanstack/solid-query";
+import { query, revalidate } from "@solidjs/router";
 import type { User, Preferences } from "./types.ts";
 
-import { useQuery, useMutation, useQueryClient } from "@tanstack/solid-query";
-let csrf = "";
-function setCsrf(token: string) {
-  csrf = token;
+const [currentUser, setCurrentUser] = createSignal<User | null | undefined>(undefined);
+const [authError, setAuthError] = createSignal<unknown>(null);
+async function loadSession() {
+  try {
+    setCurrentUser(await api<User>("/auth/me"));
+    setAuthError(null);
+  } catch (error) {
+    setCurrentUser(null);
+    setAuthError(error instanceof APIError && error.status === 401 ? null : error);
+  }
 }
-const authClients = new Set<QueryClient>();
 export class APIError extends Error {
   status: number;
   code?: string;
@@ -53,18 +60,21 @@ export async function api<T = unknown>(
     method,
     signal,
     credentials: "same-origin",
-    headers: method === "GET" ? {} : { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+    headers:
+      method === "GET"
+        ? {}
+        : { "Content-Type": "application/json", "X-CSRF-Token": currentUser()?.csrf ?? "" },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
   const value: unknown = response.status === 204 ? null : await response.json().catch(() => null);
   if (response.status === 401 && path !== "/auth/login" && path !== "/auth/me") {
-    csrf = "";
-    for (const client of authClients) client.setQueryData(["me"], null);
+    query.clear();
+    setCurrentUser(null);
   }
   if (!response.ok) {
     const error = new APIError(response.status, value);
-    if (error.status === 403 && error.code === "password_change_required") {
-      for (const client of authClients) void client.invalidateQueries({ queryKey: ["me"] });
+    if (path !== "/auth/me" && error.status === 403 && error.code === "password_change_required") {
+      void loadSession();
     }
     throw error;
   }
@@ -72,24 +82,42 @@ export async function api<T = unknown>(
 }
 export const encoded = encodeURIComponent;
 export function useAPI<T>(
-  key: QueryKey,
   path: string,
-  options: Pick<QueryOptions<T, Error>, "enabled" | "staleTime" | "retry" | "refetchInterval"> = {},
+  options: { enabled?: boolean; refetchInterval?: number } = {},
 ) {
-  const query = useQuery<T, Error>(() => ({
-    queryKey: key,
-    queryFn: ({ signal }) => api<T>(path, { signal }),
-    ...options,
-  }));
+  const read = query(async () => {
+    try {
+      return { data: await api<T>(path) };
+    } catch (error) {
+      if (error instanceof APIError && error.status >= 500) return { data: await api<T>(path) };
+      throw error;
+    }
+  }, path);
+  const [state, setState] = createSignal<{ data?: T; error?: unknown }>();
+  if (options.enabled !== false) {
+    createEffect(() => read(), {
+      effect: (value) => {
+        setState(value);
+      },
+      error: (error) => {
+        setState({ error });
+      },
+    });
+    if (options.refetchInterval)
+      onSettled(() => {
+        const timer = setInterval(() => revalidate(read.key), options.refetchInterval);
+        return () => clearInterval(timer);
+      });
+  }
   return {
     get data() {
-      return query.isSuccess ? query.data : undefined;
+      return state()?.data;
     },
     get error() {
-      return query.error;
+      return state()?.error;
     },
     get isPending() {
-      return query.isPending;
+      return options.enabled !== false && !state();
     },
   };
 }
@@ -97,55 +125,53 @@ interface ActionVariables<TBody> {
   path: string;
   method?: string;
   body?: TBody;
-  invalidate?: readonly QueryKey[];
+  invalidate?: string[];
 }
 export function useAction<T = unknown, TBody = unknown>() {
-  const client = useQueryClient();
-  const mutation = useMutation(() => ({
-    mutationFn: ({ path, method = "POST", body }: ActionVariables<TBody>) =>
-      api<T>(path, {
-        method,
-        body:
-          path === "/preferences" && body && typeof body === "object"
-            ? { ...client.getQueryData<User>(["me"])?.preferences, ...body }
-            : body === undefined
-              ? {}
-              : body,
-      }),
-    onSuccess: (_, variables) => {
-      if (variables.path === "/preferences")
-        client.setQueryData<Partial<User>>(["me"], (user) => ({
-          ...user,
-          // Only the preferences form sends this endpoint's validated payload.
-          preferences: { ...user?.preferences, ...(variables.body as Preferences) },
-        }));
-      if (variables.invalidate !== undefined)
-        return Promise.all(
-          variables.invalidate.map((queryKey) => client.invalidateQueries({ queryKey })),
-        );
-      return client.invalidateQueries({
-        predicate: (query) => query.queryKey[0] !== "me",
-      });
-    },
-  }));
+  const [pending, setPending] = createOptimistic(false);
+  const [state, setState] = createSignal<{ data: T } | { error: unknown }>();
+  const mutate = action(function* (
+    { path, method = "POST", body, invalidate }: ActionVariables<TBody>,
+    callbacks?: { onSuccess?: (value: T) => void; onError?: (error: unknown) => void },
+  ) {
+    setPending(true);
+    const user = currentUser();
+    const preferences =
+      path === "/preferences" && body && typeof body === "object"
+        ? { ...user?.preferences, ...(body as Preferences) }
+        : undefined;
+    let data: T;
+    try {
+      data = yield api<T>(path, { method, body: preferences ?? body ?? {} });
+    } catch (error) {
+      setState({ error });
+      callbacks?.onError?.(error);
+      return;
+    }
+    if (preferences && user)
+      setCurrentUser((old) => (old?.id === user.id ? { ...old, preferences } : old));
+    setState({ data });
+    if (invalidate === undefined || invalidate.length) revalidate(invalidate);
+    callbacks?.onSuccess?.(data);
+  });
   return {
     get data() {
-      return mutation.data;
+      const value = state();
+      return value && "data" in value ? value.data : undefined;
     },
     get error() {
-      return mutation.error;
+      const value = state();
+      return value && "error" in value ? value.error : undefined;
     },
     get isSuccess() {
-      return mutation.isSuccess;
+      const value = state();
+      return !!value && "data" in value;
     },
     get isPending() {
-      return mutation.isPending;
+      return pending();
     },
-    mutate(
-      input: ActionVariables<TBody>,
-      callbacks?: { onSuccess?: (value: T) => void; onError?: (error: unknown) => void },
-    ) {
-      void mutation.mutate(input).then(callbacks?.onSuccess, callbacks?.onError ?? (() => {}));
+    mutate(...args: Parameters<typeof mutate>) {
+      void mutate(...args).catch((error) => setState({ error }));
     },
   };
 }
@@ -207,29 +233,27 @@ export function useAuth() {
 }
 export function Auth(props: { children: JSX.Element }) {
   const { t } = useTranslation();
-  const client = useQueryClient();
   onSettled(() => {
-    authClients.add(client);
-    return () => {
-      authClients.delete(client);
-    };
+    void loadSession();
   });
-  const me = useAPI<User | null>(["me"], "/auth/me", { retry: false, staleTime: 60_000 });
   createEffect(
-    () => me.data,
-    (user) => {
-      if (user) {
-        setCsrf(user.csrf || "");
-        applyLanguage(user.preferences?.language);
-      }
+    () => currentUser()?.preferences?.language,
+    (language) => {
+      if (language !== undefined) applyLanguage(language);
     },
   );
-  const session = createMemo(() => me.data, {
-    equals: (a, b) => a?.id === b?.id && a?.must_change_password === b?.must_change_password,
+  const session = createMemo(currentUser, {
+    equals: (a, b) =>
+      a === b ||
+      (!!a &&
+        !!b &&
+        a.id === b.id &&
+        a.admin === b.admin &&
+        a.must_change_password === b.must_change_password),
   });
   const view = () => {
     const user = session();
-    if (me.isPending)
+    if (user === undefined)
       return (
         <main class="login">
           <h1>ARChika</h1>
@@ -239,10 +263,11 @@ export function Auth(props: { children: JSX.Element }) {
     if (!user)
       return (
         <Login
-          error={!(me.error instanceof APIError && me.error.status === 401) ? me.error : null}
+          error={authError()}
           onLogin={(user) => {
-            csrf = user.csrf || "";
-            client.setQueryData(["me"], user);
+            query.clear();
+            setAuthError(null);
+            setCurrentUser(user);
           }}
         />
       );
@@ -250,12 +275,11 @@ export function Auth(props: { children: JSX.Element }) {
       <AuthContext
         value={{
           get user() {
-            return me.data ?? user;
+            return currentUser() ?? user;
           },
           logout: async () => {
             await api("/auth/logout", { method: "POST", body: {} });
-            csrf = "";
-            client.clear();
+            query.clear();
             window.location.replace("/");
           },
         }}
@@ -330,7 +354,7 @@ function Login(props: { error: unknown; onLogin: (user: User) => void }) {
 
 export function ChangePassword() {
   const { t } = useTranslation();
-  const client = useQueryClient();
+
   const [failure, setFailure] = createSignal<unknown>(null);
   const [busy, setBusy] = createSignal(false);
   const [saved, setSaved] = createSignal(false);
@@ -356,7 +380,7 @@ export function ChangePassword() {
         method: "POST",
         body: { current_password: data.get("current_password"), new_password: password },
       });
-      client.setQueryData(["me"], user);
+      setCurrentUser(user);
       form.reset();
       setSaved(true);
     } catch (error) {

@@ -60,7 +60,7 @@ export function VirtualLibraryRows(props: {
   renderItem: (work: Work) => JSX.Element;
   hasNextPage: boolean;
   isFetching: boolean;
-  error: Error | null;
+  error: unknown;
   fetchNextPage: () => Promise<unknown>;
 }) {
   const virtual = windowRows(

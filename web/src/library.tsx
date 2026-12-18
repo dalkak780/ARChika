@@ -2,7 +2,6 @@ import { createSignal, createEffect, createMemo, onSettled, Show } from "solid-j
 import { statusLabel, isErrorCode } from "./i18n.ts";
 import { useTranslation } from "./i18n.ts";
 
-import type { InfiniteData } from "@tanstack/solid-query";
 import type {
   Work,
   WorksPage,
@@ -13,8 +12,7 @@ import type {
   FolderListing,
 } from "./types.ts";
 
-import { Link, getRouteApi, useNavigate } from "@tanstack/solid-router";
-import { useInfiniteQuery, useQueryClient } from "@tanstack/solid-query";
+import { useNavigate, useLocation } from "@solidjs/router";
 import { VirtualLibraryRows } from "./virtual.tsx";
 import { trimOldest } from "./lru.ts";
 import { api, APIError, encoded, useAPI, useAction, ErrorNotice, Pending } from "./api.tsx";
@@ -22,7 +20,31 @@ import { api, APIError, encoded, useAPI, useAction, ErrorNotice, Pending } from 
 import { Icon } from "./icons.tsx";
 import { thumbnailURL } from "./images.ts";
 
-const route = getRouteApi("/");
+export function libraryURL(filters: LibrarySearch) {
+  return (
+    "/?" +
+    new URLSearchParams({ ...filters, page: String(filters.page), limit: String(filters.limit) })
+  );
+}
+export function readerURL(id: string, immersive = false) {
+  return `/read/${encoded(id)}?page=1&immersive=${immersive}`;
+}
+function librarySearch(raw: string): LibrarySearch {
+  const search = new URLSearchParams(raw);
+  const sort = search.get("sort") ?? "recent",
+    limit = Number(search.get("limit"));
+  return {
+    browse: search.get("browse") === "folders" ? "folders" : "all",
+    folder: (search.get("folder") ?? "").replace(/^\/+|\/+$/g, ""),
+    q: search.get("q") ?? "",
+    sort: ["recent", "title", "mtime"].includes(sort) ? sort : "recent",
+    direction: search.get("direction") === "asc" ? "asc" : "desc",
+    page: Math.max(1, Math.min(1_000_000, Math.floor(Number(search.get("page")) || 1))),
+    limit: [20, 40, 80, 100].includes(limit) ? limit : 40,
+    root: search.get("root") ?? "",
+    view: search.get("view") === "infinite" ? "infinite" : "pages",
+  };
+}
 export const libraryOrigins = new Map<string, LibrarySearch>();
 const scrollPositions = new Map<string, number>();
 const failedThumbnails = new Map<string, boolean>();
@@ -40,12 +62,19 @@ function workPath(search: LibrarySearch, page: number, cursor?: string) {
   if (cursor) params.set("cursor", cursor);
   return `/works?${params}`;
 }
-function Card({ work, search }: { work: Work; search: LibrarySearch }) {
+function Card({
+  work,
+  search,
+  onFavorite,
+}: {
+  work: Work;
+  search: LibrarySearch;
+  onFavorite?: (id: string, favorite: boolean) => void;
+}) {
   const { t, i18n } = useTranslation();
   const action = useAction<unknown, { favorite: boolean }>();
-  const client = useQueryClient();
   const thumbnailKey = `${work.id}:${work.version}`;
-  const nextFavorite = !work.favorite;
+
   const [failed, setFailed] = createSignal(failedThumbnails.has(thumbnailKey));
   function failThumbnail() {
     failedThumbnails.set(thumbnailKey, true);
@@ -54,10 +83,8 @@ function Card({ work, search }: { work: Work; search: LibrarySearch }) {
   }
   return (
     <article class="work-card">
-      <Link
-        to="/read/$workId"
-        params={{ workId: work.id }}
-        search={{ page: 1, immersive: false }}
+      <a
+        href={readerURL(work.id)}
         onClick={() => {
           libraryOrigins.set(String(work.id), search);
           trimOldest(libraryOrigins, 64);
@@ -96,7 +123,7 @@ function Card({ work, search }: { work: Work; search: LibrarySearch }) {
               : work.error_code}
           </small>
         )}
-      </Link>
+      </a>
       <button
         class="favorite-toggle"
         aria-label={`${work.favorite ? t("library.removeFavorite") : t("library.addFavorite")}: ${work.title}`}
@@ -107,26 +134,10 @@ function Card({ work, search }: { work: Work; search: LibrarySearch }) {
             {
               path: `/works/${encoded(work.id)}/favorite`,
               method: "PUT",
-              body: { favorite: nextFavorite },
-              invalidate: [],
+              body: { favorite: !work.favorite },
+              invalidate: ["/works"],
             },
-            {
-              onSuccess: () => {
-                const updatePage = <T extends WorksPage>(page: T): T => ({
-                  ...page,
-                  items: page.items.map((item) =>
-                    item.id === work.id ? { ...item, favorite: nextFavorite } : item,
-                  ),
-                });
-                client.setQueriesData<WorksPage>({ queryKey: ["works"] }, (data) =>
-                  data ? updatePage(data) : data,
-                );
-                client.setQueriesData<InfiniteData<WorksPage & { pageNumber: number }>>(
-                  { queryKey: ["works-infinite"] },
-                  (data) => (data ? { ...data, pages: data.pages.map(updatePage) } : data),
-                );
-              },
-            },
+            { onSuccess: () => onFavorite?.(work.id, !work.favorite) },
           )
         }
       >
@@ -138,24 +149,22 @@ function Card({ work, search }: { work: Work; search: LibrarySearch }) {
 }
 export default function Library() {
   const { t } = useTranslation();
-  const search = route.useSearch(),
-    navigate = useNavigate({ from: "/" });
+  const location = useLocation(),
+    search = createMemo(() => librarySearch(location.search)),
+    navigate = useNavigate();
   const [query, setQuery] = createSignal(() => search().q),
     [savedName, setSavedName] = createSignal("");
-  const roots = useAPI<Root[]>(["roots"], "/roots"),
-    saved = useAPI<SavedSearch[]>(["saved-searches"], "/saved-searches"),
+  const roots = useAPI<Root[]>("/roots"),
+    saved = useAPI<SavedSearch[]>("/saved-searches"),
     action = useAction();
   const update = (patch: Partial<LibrarySearch>) =>
-    navigate({
-      search: (previous) => ({ ...previous, ...patch, page: patch.page ?? 1 }),
-    });
+    navigate(libraryURL({ ...search(), ...patch, page: patch.page ?? 1 }));
   createEffect(
     () => [roots.data, search()] as const,
     ([available, filters]) => {
       const onlyRoot = available?.length === 1 ? available[0] : undefined;
       if (filters.browse === "folders" && !filters.root && onlyRoot) {
-        void navigate({
-          search: { ...filters, root: onlyRoot.id, folder: "", page: 1 },
+        navigate(libraryURL({ ...filters, root: onlyRoot.id, folder: "", page: 1 }), {
           replace: true,
         });
       }
@@ -222,7 +231,7 @@ export default function Library() {
           class="search-form"
           onSubmit={(event) => {
             event.preventDefault();
-            void update({ q: query() });
+            update({ q: query() });
           }}
         >
           <label class="grow">
@@ -326,13 +335,12 @@ export default function Library() {
         ) : (
           <section class="card-grid" aria-label={t("library.roots")}>
             {roots.data?.map((root) => (
-              <Link
+              <a
                 class="folder-card"
-                to="/"
-                search={{ ...search(), root: root.id, folder: "", page: 1 }}
+                href={libraryURL({ ...search(), root: root.id, folder: "", page: 1 })}
               >
                 <h3>{root.name}</h3>
-              </Link>
+              </a>
             ))}
           </section>
         )
@@ -348,7 +356,7 @@ function FolderCard({ folder, search }: { folder: Folder; search: LibrarySearch 
   const { t } = useTranslation();
   const [failed, setFailed] = createSignal(false);
   return (
-    <Link class="folder-card" to="/" search={{ ...search, folder: folder.path, page: 1 }}>
+    <a class="folder-card" href={libraryURL({ ...search, folder: folder.path, page: 1 })}>
       <div class="cover">
         {failed() ? (
           <span class="cover-placeholder" aria-label={t("library.coverUnavailable")}>
@@ -367,7 +375,7 @@ function FolderCard({ folder, search }: { folder: Folder; search: LibrarySearch 
       </div>
       <h3>{folder.name}</h3>
       <p>{t("common.workCount", { count: folder.works })}</p>
-    </Link>
+    </a>
   );
 }
 function FolderBrowser({
@@ -381,10 +389,7 @@ function FolderBrowser({
 }) {
   const { t } = useTranslation();
   const params = new URLSearchParams({ root: search.root, path: search.folder });
-  const result = useAPI<FolderListing>(
-    ["folders", search.root, search.folder],
-    `/folders?${params}`,
-  );
+  const result = useAPI<FolderListing>(`/folders?${params}`);
 
   const segments = search.folder ? search.folder.split("/") : [];
   return (
@@ -396,14 +401,12 @@ function FolderBrowser({
           <>
             <nav class="folder-path" aria-label={t("folders.folderPath")}>
               {roots.length > 1 && (
-                <Link to="/" search={{ ...search, root: "", folder: "", page: 1 }}>
+                <a href={libraryURL({ ...search, root: "", folder: "", page: 1 })}>
                   {t("folders.allRoots")}
-                </Link>
+                </a>
               )}
               {segments.length ? (
-                <Link to="/" search={{ ...search, folder: "", page: 1 }}>
-                  {listing.root_name}
-                </Link>
+                <a href={libraryURL({ ...search, folder: "", page: 1 })}>{listing.root_name}</a>
               ) : (
                 <span aria-current="page">{listing.root_name}</span>
               )}
@@ -411,12 +414,15 @@ function FolderBrowser({
                 index === segments.length - 1 ? (
                   <span aria-current="page">{segment}</span>
                 ) : (
-                  <Link
-                    to="/"
-                    search={{ ...search, folder: segments.slice(0, index + 1).join("/"), page: 1 }}
+                  <a
+                    href={libraryURL({
+                      ...search,
+                      folder: segments.slice(0, index + 1).join("/"),
+                      page: 1,
+                    })}
                   >
                     {segment}
-                  </Link>
+                  </a>
                 ),
               )}
             </nav>
@@ -464,7 +470,7 @@ function PagedLibrary({
 }) {
   const { t, i18n } = useTranslation();
   const key = JSON.stringify(search),
-    result = useAPI<WorksPage>(["works", search], workPath(search, search.page));
+    result = useAPI<WorksPage>(workPath(search, search.page));
   createEffect(
     () => result.isPending,
     (pending) => {
@@ -544,56 +550,82 @@ function PagedLibrary({
 }
 function InfiniteLibrary({ search }: { search: LibrarySearch }) {
   const { t, i18n } = useTranslation();
-  const client = useQueryClient();
   const container: { current: HTMLDivElement | null } = { current: null },
     [columns, setColumns] = createSignal(4),
-    [refreshCount, setRefreshCount] = createSignal(0),
     key = JSON.stringify(search);
-  const initialPageParam = (): { page: number; cursor?: string } => ({
-    page: refreshCount() ? 1 : infiniteResume.get(key)?.page || search.page,
-  });
-  const result = useInfiniteQuery(() => ({
-    queryKey: ["works-infinite", search],
-    initialPageParam: initialPageParam(),
-    maxPages: 5,
-    queryFn: async ({ pageParam, signal }) => ({
-      ...(await api<WorksPage>(workPath(search, pageParam.page, pageParam.cursor), {
-        signal,
+  const [pages, setPages] = createSignal<WorksPage[]>([]);
+  const [error, setError] = createSignal<unknown>(null);
+  const [busy, setBusy] = createSignal(false);
+  const items = createMemo(() => pages().flatMap((page) => page.items));
+  function updateFavorite(id: string, favorite: boolean) {
+    setPages((batch) =>
+      batch.map((page) => ({
+        ...page,
+        items: page.items.map((work) => (work.id === id ? { ...work, favorite } : work)),
       })),
-      pageNumber: pageParam.page,
-    }),
-    getNextPageParam: (last) =>
-      last.next_cursor ? { page: last.pageNumber + 1, cursor: last.next_cursor } : undefined,
-    getPreviousPageParam: (first) =>
-      first.pageNumber > 1 ? { page: first.pageNumber - 1 } : undefined,
-  }));
-  const data = () => (result.isSuccess ? result.data : undefined);
-  const items = createMemo(() => data()?.pages.flatMap((page) => page.items) || []);
-  const startPage = createMemo(() => data()?.pages[0]?.pageNumber ?? 0);
+    );
+  }
+  const startPage = () => pages()[0]?.page ?? 0;
+  const hasNext = () => !!pages().at(-1)?.next_cursor;
   let previousStart = 0,
     restored = false;
-  function resetScroll() {
+  let request: AbortController | undefined;
+  async function load(direction: "first" | "previous" | "next", initial = 1) {
+    if (request) return;
+    const last = pages().at(-1);
+    const cursor = direction === "next" ? last?.next_cursor : undefined;
+    const page =
+      direction === "first"
+        ? initial
+        : direction === "previous"
+          ? startPage() - 1
+          : (last?.page ?? 0) + 1;
+    if (page < 1 || (direction === "next" && !cursor)) return;
+    const controller = new AbortController();
+    request = controller;
+    setBusy(true);
+    setError(null);
+    try {
+      const value = await api<WorksPage>(workPath(search, page, cursor), {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      if (direction !== "first" && value.generation !== last?.generation) {
+        request = undefined;
+        return refresh();
+      }
+      const result = { ...value, page };
+      setPages((previous) =>
+        direction === "first"
+          ? [result]
+          : direction === "previous"
+            ? [result, ...previous].slice(0, 5)
+            : [...previous, result].slice(-5),
+      );
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      if (direction !== "first" && err instanceof APIError && err.code === "cursor_stale") {
+        request = undefined;
+        return refresh();
+      }
+      setError(err);
+    } finally {
+      if (request === controller) {
+        request = undefined;
+        setBusy(false);
+      }
+    }
+  }
+  function refresh() {
     infiniteResume.delete(key);
     previousStart = 0;
     restored = true;
     if (container.current) container.current.scrollTop = 0;
+    void load("first");
   }
-  function refresh() {
-    resetScroll();
-    setRefreshCount((count) => count + 1);
-  }
-  createEffect(
-    () => result.error,
-    (error) => {
-      if (error instanceof APIError && error.code === "cursor_stale") refresh();
-    },
-  );
-  createEffect(refreshCount, (count) => {
-    if (count)
-      void client.resetQueries({
-        queryKey: ["works-infinite", search],
-        exact: true,
-      });
+  onSettled(() => {
+    void load("first", infiniteResume.get(key)?.page || search.page);
+    return () => request?.abort();
   });
   createEffect(
     () => [startPage(), columns()] as const,
@@ -645,20 +677,17 @@ function InfiniteLibrary({ search }: { search: LibrarySearch }) {
   });
   return (
     <>
-      <ErrorNotice error={result.error} />
+      <ErrorNotice error={error()} />
       <div class="results-count">
         {t("library.infiniteResults", {
-          countText: data()?.pages[0]?.total.toLocaleString(i18n.language) ?? "…",
+          countText: pages()[0]?.total.toLocaleString(i18n.language) ?? "…",
         })}
       </div>
       <div class="toolbar">
-        <button
-          disabled={!result.hasPreviousPage || result.isFetching}
-          onClick={() => result.fetchPreviousPage()}
-        >
+        <button disabled={startPage() <= 1 || busy()} onClick={() => load("previous")}>
           {t("library.loadEarlierResults")}
         </button>
-        <button disabled={result.isFetching} onClick={refresh}>
+        <button disabled={busy()} onClick={refresh}>
           {t("library.refreshResults")}
         </button>
       </div>
@@ -675,23 +704,16 @@ function InfiniteLibrary({ search }: { search: LibrarySearch }) {
           container={container}
           items={items()}
           columns={columns()}
-          renderItem={(work) => <Card work={work} search={search} />}
-          hasNextPage={result.hasNextPage}
-          isFetching={result.isFetching}
-          error={result.error}
-          fetchNextPage={result.fetchNextPage}
+          renderItem={(work) => <Card work={work} search={search} onFavorite={updateFavorite} />}
+          hasNextPage={hasNext()}
+          isFetching={busy()}
+          error={error()}
+          fetchNextPage={() => load("next")}
         />
-        {result.isPending && <Pending />}
+        {busy() && !items().length && <Pending />}
       </div>
-      <button
-        disabled={!result.hasNextPage || result.isFetching}
-        onClick={() => result.fetchNextPage()}
-      >
-        {result.isFetching
-          ? t("auth.loading")
-          : result.hasNextPage
-            ? t("library.loadMore")
-            : t("library.endOfResults")}
+      <button disabled={!hasNext() || busy()} onClick={() => load("next")}>
+        {busy() ? t("auth.loading") : hasNext() ? t("library.loadMore") : t("library.endOfResults")}
       </button>
     </>
   );
